@@ -19,7 +19,7 @@ import {
   unlockEncryptedKeyVault,
   verifyPinCode
 } from './crypto.js';
-import { createWakeLockManager, initPomodoroController, playBellChime } from './pomodoro.js';
+import { createWakeLockManager, initPomodoroController, playBellChime, playFluxSendSound } from './pomodoro.js';
 import {
   diagnosePermissionState,
   getCurrentPushSubscription,
@@ -827,6 +827,10 @@ async function sendMessage() {
       attachmentId
     });
 
+    if (store.settings.chatSoundsEnabled !== false) {
+      playFluxSendSound();
+    }
+
     msgInput.value = '';
     msgInput.style.height = 'auto';
   } catch (err) {
@@ -1418,6 +1422,8 @@ function syncSettingsUi() {
   document.getElementById('setting-lock-bg').checked = Boolean(store.settings.lockOnBackground);
   document.getElementById('setting-inactivity-min').value = String(store.settings.inactivityMinutes ?? 5);
   document.getElementById('setting-wakelock').checked = Boolean(store.settings.wakeLockEnabled);
+  const chatSoundsToggle = document.getElementById('setting-chat-sounds');
+  if (chatSoundsToggle) chatSoundsToggle.checked = store.settings.chatSoundsEnabled !== false;
   document.getElementById('setting-discreet-notif').checked = Boolean(store.settings.discreetNotifications);
   document.getElementById('settings-my-fp').textContent = store.user?.keyFingerprint || '—';
   const vaultStatusEl = document.getElementById('settings-vault-status');
@@ -1616,6 +1622,13 @@ document.getElementById('setting-inactivity-min').addEventListener('change', (e)
 settingWakeToggle.addEventListener('change', (e) => {
   applyWakeLockSetting(e.target.checked);
 });
+document.getElementById('setting-chat-sounds')?.addEventListener('change', (e) => {
+  saveSettings({ chatSoundsEnabled: e.target.checked });
+  if (e.target.checked) playFluxSendSound();
+});
+document.getElementById('test-chat-sound-btn')?.addEventListener('click', () => {
+  playFluxSendSound();
+});
 async function handlePushToggle(want) {
   const toggle = document.getElementById('setting-discreet-notif');
   const statusEl = document.getElementById('push-status-label');
@@ -1778,6 +1791,10 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
 // ==================== BOOTSTRAP ====================
 applyTheme(store.settings.theme || 'cobalt', false);
 applyWallpaperSettings({}, false);
+['chat-sidebar-version', 'chat-header-version'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = `v${APP_VERSION}`;
+});
 initPwa({
   showToast,
   onForceStealthCover: () => {

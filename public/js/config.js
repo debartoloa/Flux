@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.6.2';
+export const APP_VERSION = '0.7.0';
 
 export const APP_STATES = Object.freeze({
   COVER_POMODORO: 'COVER_POMODORO',
@@ -110,5 +110,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   inactivityMinutes: 5,
   wakeLockEnabled: false,
   discreetNotifications: false,
+  chatSoundsEnabled: true,
   soundEnabled: true
 });

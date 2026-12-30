@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-30
+
+### Added
+- **"Fluxante" Chat Send Sound:** Synthesized a brief (~160 ms) liquid-glass upward sweep sound via Web Audio API (`playFluxSendSound` in `public/js/pomodoro.js`) played on message send, with a dedicated toggle switch and "Prova suono" preview button in Settings (`chatSoundsEnabled`).
+- **Always-Visible Version in Chat:** Added synced version pills (`v0.7.0`) in both the Chat sidebar footer and the active 1:1 conversation header so the running version is always visible on desktop and mobile.
+
 ## [0.6.2] - 2026-12-30
 
 ### Fixed
