@@ -183,7 +183,7 @@ try {
   const healthRes = await fetch(`${baseUrl}/api/health`);
   const health = await healthRes.json();
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.1.0');
+  assert.equal(health.version, '0.2.0');
   console.log('  [PASS] GET /api/health');
 
   // 2. Register Alice & Bob with real Web Crypto ECDH P-256 keys

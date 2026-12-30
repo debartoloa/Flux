@@ -101,7 +101,7 @@ export function renderMeHeader() {
   const meName = document.getElementById('me-displayname');
   if (!store.user) return;
   meAvatar.textContent = getInitials(store.user.displayName || store.user.username);
-  meAvatar.style.background = store.user.avatarColor || '#10b981';
+  meAvatar.style.background = store.user.avatarColor || '#3b82f6';
   meName.textContent = store.user.displayName || store.user.username;
 }
 
@@ -161,7 +161,7 @@ export function renderChatList({ filterText = '', onSelectConversation }) {
     return `
       <button type="button" class="chat-list-item ${isSelected ? 'is-selected' : ''}" data-conv-id="${escapeHtml(conv.id)}">
         <div class="avatar-wrap">
-          <div class="avatar" style="background:${escapeHtml(peer.avatarColor || '#10b981')}">${escapeHtml(getInitials(peer.displayName || peer.username))}</div>
+          <div class="avatar" style="background:${escapeHtml(peer.avatarColor || '#3b82f6')}">${escapeHtml(getInitials(peer.displayName || peer.username))}</div>
           <span class="presence-dot ${online ? 'is-online' : ''}"></span>
         </div>
         <div class="chat-item-body">
@@ -190,7 +190,7 @@ export function renderActiveHeader(conv) {
   const presence = document.getElementById('peer-presence');
 
   avatar.textContent = getInitials(peer.displayName || peer.username);
-  avatar.style.background = peer.avatarColor || '#10b981';
+  avatar.style.background = peer.avatarColor || '#3b82f6';
   name.textContent = peer.displayName || peer.username;
 
   const isTyping = Boolean(store.typingByConv.get(conv.id));

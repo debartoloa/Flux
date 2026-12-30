@@ -199,9 +199,9 @@ function generateIcon(size) {
     for (let x = 0; x < size; x++) {
       const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / (size * 0.68);
       const glow = Math.pow(clamp(1 - d), 2.2);
-      const r = Math.round(lerp(11, 16, glow));
-      const g = Math.round(lerp(15, 29, glow));
-      const b = Math.round(lerp(23, 35, glow));
+      const r = Math.round(lerp(6, 15, glow));
+      const g = Math.round(lerp(11, 28, glow));
+      const b = Math.round(lerp(22, 54, glow));
       const idx = (y * size + x) * 4;
       rgba[idx] = r;
       rgba[idx + 1] = g;
@@ -210,20 +210,20 @@ function generateIcon(size) {
     }
   }
 
-  // Soft outer emerald halo
-  drawRing(rgba, size, size, cx, cy, size * 0.31, size * 0.085, 16, 185, 129, 0.14, 0, 265);
+  // Soft outer sapphire blue halo
+  drawRing(rgba, size, size, cx, cy, size * 0.31, size * 0.09, 59, 130, 246, 0.18, 0, 265);
 
   // Subtle dial backdrop circle
-  drawCircle(rgba, size, size, cx, cy, size * 0.365, 17, 24, 39, 0.92);
-  drawRing(rgba, size, size, cx, cy, size * 0.365, Math.max(1.5, size * 0.008), 51, 65, 85, 0.65);
+  drawCircle(rgba, size, size, cx, cy, size * 0.365, 13, 22, 42, 0.94);
+  drawRing(rgba, size, size, cx, cy, size * 0.365, Math.max(1.5, size * 0.009), 96, 165, 250, 0.45);
 
   // Base track ring (safe maskable padding)
-  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.052, 30, 41, 59, 0.95);
+  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.052, 23, 37, 68, 0.95);
 
-  // Active Pomodoro emerald arc (0 -> 265 deg)
-  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.052, 16, 185, 129, 1, 0, 265);
-  // Subtle bright tip highlight on arc
-  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.036, 52, 211, 153, 0.9, 225, 265);
+  // Active Pomodoro cobalt-blue arc (0 -> 265 deg)
+  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.052, 37, 99, 235, 1, 0, 265);
+  // Subtle bright azure tip highlight on arc
+  drawRing(rgba, size, size, cx, cy, size * 0.305, size * 0.038, 56, 189, 248, 0.95, 215, 265);
 
   // Minimal clock tick marks at cardinal points
   const tickInner = size * 0.215;
@@ -242,10 +242,10 @@ function generateIcon(size) {
   }
 
   // Minimal clock hand pointing to ~10 o'clock (stealth focus timer aesthetic)
-  drawCapsuleLine(rgba, size, size, cx, cy, cx, cy - size * 0.14, Math.max(2.5, size * 0.026), 241, 245, 249, 0.95);
-  drawCapsuleLine(rgba, size, size, cx, cy, cx + size * 0.095, cy + size * 0.055, Math.max(2.2, size * 0.02), 52, 211, 153, 0.95);
+  drawCapsuleLine(rgba, size, size, cx, cy, cx, cy - size * 0.14, Math.max(2.5, size * 0.026), 241, 245, 249, 0.96);
+  drawCapsuleLine(rgba, size, size, cx, cy, cx + size * 0.095, cy + size * 0.055, Math.max(2.2, size * 0.02), 56, 189, 248, 0.96);
   drawCircle(rgba, size, size, cx, cy, size * 0.032, 241, 245, 249, 1);
-  drawCircle(rgba, size, size, cx, cy, size * 0.014, 16, 185, 129, 1);
+  drawCircle(rgba, size, size, cx, cy, size * 0.014, 59, 130, 246, 1);
 
   return encodePNG(size, size, rgba);
 }
@@ -263,32 +263,32 @@ function generateScreenshot(width, height) {
       const d = Math.hypot(x + 0.5 - cx, y + 0.5 - ringCy) / (Math.max(width, height) * 0.6);
       const glow = Math.pow(clamp(1 - d), 2.4);
       const idx = (y * width + x) * 4;
-      rgba[idx] = Math.round(lerp(11, 15, glow));
-      rgba[idx + 1] = Math.round(lerp(15, 27, glow));
-      rgba[idx + 2] = Math.round(lerp(23, 33, glow));
+      rgba[idx] = Math.round(lerp(6, 16, glow));
+      rgba[idx + 1] = Math.round(lerp(11, 30, glow));
+      rgba[idx + 2] = Math.round(lerp(22, 62, glow));
       rgba[idx + 3] = 255;
     }
   }
 
   // Top header bar
-  fillRect(rgba, width, height, 0, 0, width, 56, 15, 23, 42, 0.72);
-  fillRect(rgba, width, height, 0, 56, width, 1, 148, 163, 184, 0.16);
-  drawCircle(rgba, width, height, 34, 28, 12, 16, 185, 129, 0.95);
-  drawCircle(rgba, width, height, 34, 28, 5, 11, 15, 23, 1);
+  fillRect(rgba, width, height, 0, 0, width, 56, 13, 22, 42, 0.78);
+  fillRect(rgba, width, height, 0, 56, width, 1, 96, 165, 250, 0.22);
+  drawCircle(rgba, width, height, 34, 28, 12, 59, 130, 246, 0.95);
+  drawCircle(rgba, width, height, 34, 28, 5, 6, 11, 22, 1);
   drawRoundedRect(rgba, width, height, 56, 20, 68, 16, 8, 226, 232, 240, 0.85);
-  drawRoundedRect(rgba, width, height, width - 92, 18, 68, 20, 10, 30, 41, 59, 0.9);
+  drawRoundedRect(rgba, width, height, width - 92, 18, 68, 20, 10, 23, 37, 68, 0.9);
 
   // Mode segmented pill
   const pillW = isWide ? 360 : width - 80;
   const pillX = cx - pillW / 2;
   const pillY = isWide ? 84 : 92;
-  drawRoundedRect(rgba, width, height, pillX, pillY, pillW, 44, 14, 17, 24, 39, 0.95);
-  drawRoundedRect(rgba, width, height, pillX + 5, pillY + 5, pillW / 3 - 8, 34, 10, 16, 185, 129, 0.9);
+  drawRoundedRect(rgba, width, height, pillX, pillY, pillW, 44, 16, 13, 22, 42, 0.95);
+  drawRoundedRect(rgba, width, height, pillX + 5, pillY + 5, pillW / 3 - 8, 34, 12, 59, 130, 246, 0.92);
 
   // Center timer card ring
-  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 18 : 16, 30, 41, 59, 0.95);
-  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 18 : 16, 16, 185, 129, 1, 0, 275);
-  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 28 : 24, 16, 185, 129, 0.12, 0, 275);
+  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 18 : 16, 23, 37, 68, 0.95);
+  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 18 : 16, 59, 130, 246, 1, 0, 275);
+  drawRing(rgba, width, height, cx, ringCy, ringR, isWide ? 28 : 24, 56, 189, 248, 0.16, 0, 275);
 
   // Simulated minimal time bars in center (25:00 visual motif)
   drawRoundedRect(rgba, width, height, cx - 54, ringCy - 18, 108, 28, 10, 241, 245, 249, 0.9);
@@ -296,37 +296,43 @@ function generateScreenshot(width, height) {
 
   // Primary CTA button
   const btnY = ringCy + ringR + (isWide ? 44 : 58);
-  drawRoundedRect(rgba, width, height, cx - 120, btnY, 240, 50, 14, 16, 185, 129, 1);
+  drawRoundedRect(rgba, width, height, cx - 120, btnY, 240, 50, 18, 37, 99, 235, 1);
 
   // Secondary action buttons (2 symmetrical pills)
   const secY = btnY + 66;
-  drawRoundedRect(rgba, width, height, cx - 120, secY, 114, 44, 12, 30, 41, 59, 0.95);
-  drawRoundedRect(rgba, width, height, cx + 6, secY, 114, 44, 12, 30, 41, 59, 0.95);
+  drawRoundedRect(rgba, width, height, cx - 120, secY, 114, 44, 14, 23, 37, 68, 0.95);
+  drawRoundedRect(rgba, width, height, cx + 6, secY, 114, 44, 14, 23, 37, 68, 0.95);
 
   // Cycle progress dots
   const dotY = secY + 68;
   for (let i = 0; i < 4; i++) {
     const dx = cx - 30 + i * 20;
-    drawCircle(rgba, width, height, dx, dotY, 4.5, i === 0 ? 16 : 51, i === 0 ? 185 : 65, i === 0 ? 129 : 85, 1);
+    drawCircle(rgba, width, height, dx, dotY, 4.5, i === 0 ? 59 : 51, i === 0 ? 130 : 65, i === 0 ? 246 : 85, 1);
   }
 
   return encodePNG(width, height, rgba);
 }
 
 const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" fill="#0b0f17"/>
-  <circle cx="256" cy="256" r="186" fill="#111827" stroke="#334155" stroke-width="4" stroke-opacity="0.65"/>
-  <circle cx="256" cy="256" r="156" fill="none" stroke="#1e293b" stroke-width="26"/>
-  <circle cx="256" cy="256" r="156" fill="none" stroke="#10b981" stroke-width="26" stroke-linecap="round"
+  <defs>
+    <linearGradient id="blueArc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#060b16"/>
+  <circle cx="256" cy="256" r="186" fill="#0d162a" stroke="#60a5fa" stroke-width="4" stroke-opacity="0.45"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#172544" stroke-width="26"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="url(#blueArc)" stroke-width="26" stroke-linecap="round"
     stroke-dasharray="722 981" transform="rotate(-90 256 256)"/>
   <line x1="256" y1="134" x2="256" y2="148" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
   <line x1="256" y1="364" x2="256" y2="378" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
   <line x1="134" y1="256" x2="148" y2="256" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
   <line x1="364" y1="256" x2="378" y2="256" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
   <line x1="256" y1="256" x2="256" y2="184" stroke="#f1f5f9" stroke-width="13" stroke-linecap="round"/>
-  <line x1="256" y1="256" x2="305" y2="284" stroke="#34d399" stroke-width="10" stroke-linecap="round"/>
+  <line x1="256" y1="256" x2="305" y2="284" stroke="#38bdf8" stroke-width="10" stroke-linecap="round"/>
   <circle cx="256" cy="256" r="16" fill="#f1f5f9"/>
-  <circle cx="256" cy="256" r="7" fill="#10b981"/>
+  <circle cx="256" cy="256" r="7" fill="#3b82f6"/>
 </svg>
 `;
 

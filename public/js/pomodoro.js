@@ -203,6 +203,7 @@ export function initPomodoroController({ onUnlockTriggered, getSoundEnabled }) {
 
   function render() {
     coverView.dataset.mode = mode;
+    coverView.classList.toggle('is-running', running);
     const cfg = POMODORO_MODES[mode];
     phaseEl.textContent = cfg.label;
     displayEl.textContent = formatMMSS(remainingMs);

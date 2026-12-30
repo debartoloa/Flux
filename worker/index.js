@@ -17,7 +17,7 @@ import {
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const INLINE_PREVIEW_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'

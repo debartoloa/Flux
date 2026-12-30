@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-30
+
+### Added
+- Liquid Glass mirrored UI redesign with Cobalt Blue (`cobalt`) as default theme, floating ambient aurora orbs, interactive cursor glass spotlight, specular light-sweep hover effects on CTAs, generously rounded cards/buttons, multi-layer shadows, and pill-style toggle switches.
+- Multi-theme selector with 6 curated themes (**Blu Zaffiro**, **Oceano Ciano**, **Viola Ametista**, **Smeraldo**, **Ambra Tramonto**, **Cristallo Chiaro**) persisted in `localStorage` and accessible from both Chat Settings and the Pomodoro appearance modal.
+
+### Changed
+- Regenerated PWA icons (`180`, `192`, `512`, SVG, base64 `apple-touch-icon`), screenshots (`narrow`, `wide`), and `manifest.json` palette to match the new Cobalt Blue default theme.
+- Bumped Service Worker cache version to `flux-v0.2.0`.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

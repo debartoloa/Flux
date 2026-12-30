@@ -30,7 +30,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -516,6 +516,7 @@ export function createFluxServer(options = {}) {
 
   function close() {
     hub.shutdown();
+    server.closeAllConnections?.();
     return new Promise((resolve) => {
       server.close(() => {
         try {

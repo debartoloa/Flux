@@ -1,6 +1,6 @@
-# Flux (`v0.1.0`)
+# Flux (`v0.2.0`)
 
-**Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode").
+**Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes in Settings.
 
 The entire project runs with **zero external npm dependencies** and **zero frontend build step**:
 - **Frontend (`public/`):** Pure Vanilla HTML5, CSS3, and ES6 Modules (`type="module"`), Web Crypto API, IndexedDB, Service Worker (Network-First), Screen Wake Lock, and mobile/iOS standalone support.

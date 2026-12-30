@@ -1,5 +1,5 @@
 import { apiRequest, uploadAttachment } from './api.js';
-import { APP_STATES, APP_VERSION } from './config.js';
+import { APP_STATES, APP_VERSION, THEMES } from './config.js';
 import {
   clearPinConfig,
   computeSafetyCode,
@@ -802,7 +802,77 @@ function openLightbox({ type, url, downloadUrl, name }) {
 }
 
 // Settings Modal
+function applyTheme(themeId, persist = true) {
+  const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
+  document.documentElement.dataset.theme = theme.id;
+  document.documentElement.style.colorScheme = theme.colorScheme;
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) metaTheme.setAttribute('content', theme.themeColor);
+  if (persist) {
+    saveSettings({ theme: theme.id });
+  }
+  renderThemeGrids();
+}
+
+function renderThemeGrids() {
+  const activeId = store.settings.theme || 'cobalt';
+  const markup = THEMES.map((t) => {
+    const selected = t.id === activeId;
+    return `
+      <button type="button" class="theme-card ${selected ? 'is-selected' : ''}" data-theme-id="${t.id}" role="radio" aria-checked="${selected}">
+        <span class="theme-swatch" style="background:${t.swatchBg}">
+          <span class="theme-swatch-dot" style="background:${t.swatchAccent};box-shadow:0 0 10px ${t.swatchGlow}"></span>
+        </span>
+        <span class="theme-meta">
+          <span class="theme-name">${t.name}</span>
+          <span class="theme-sub">${t.subtitle}</span>
+        </span>
+        <span class="theme-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </span>
+      </button>`;
+  }).join('');
+
+  ['settings-theme-grid', 'cover-theme-grid'].forEach((id) => {
+    const grid = document.getElementById(id);
+    if (!grid) return;
+    grid.innerHTML = markup;
+    grid.querySelectorAll('.theme-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyTheme(btn.dataset.themeId, true);
+        const chosen = THEMES.find((t) => t.id === btn.dataset.themeId);
+        if (chosen) showToast(`Tema "${chosen.name}" attivo`, 1800);
+      });
+    });
+  });
+}
+
+function bindGlassSpotlight() {
+  if (window.matchMedia('(hover: none)').matches) return;
+  document.querySelectorAll('.glass-interactive').forEach((card) => {
+    if (card.dataset.glassBound) return;
+    card.dataset.glassBound = '1';
+    card.addEventListener('pointermove', (e) => {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${Math.round(e.clientX - rect.left)}px`);
+      card.style.setProperty('--my', `${Math.round(e.clientY - rect.top)}px`);
+    });
+  });
+}
+
+const coverThemeBtn = document.getElementById('cover-theme-btn');
+if (coverThemeBtn) {
+  coverThemeBtn.addEventListener('click', () => {
+    pomodoro.resetTrigger();
+    renderThemeGrids();
+    openModal('modal-appearance');
+  });
+}
+
 function syncSettingsUi() {
+  renderThemeGrids();
   document.getElementById('settings-displayname').value = store.user?.displayName || '';
   document.getElementById('settings-status').value = store.user?.statusText || '';
   document.getElementById('setting-lock-bg').checked = Boolean(store.settings.lockOnBackground);
@@ -935,7 +1005,9 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
 });
 
 // ==================== BOOTSTRAP ====================
+applyTheme(store.settings.theme || 'cobalt', false);
 initPwa({ showToast });
 bindScrollableHoverFix();
+bindGlassSpotlight();
 syncViews(APP_STATES.COVER_POMODORO);
 console.debug(`Flux v${APP_VERSION} initialized in stealth cover mode.`);
