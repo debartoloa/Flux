@@ -1,6 +1,6 @@
 import { apiRequest, uploadAttachment } from './api.js';
 import { createAvatarEditor } from './avatar-editor.js';
-import { APP_STATES, APP_VERSION, THEMES } from './config.js';
+import { APP_STATES, APP_VERSION, THEMES, WALLPAPERS } from './config.js';
 import {
   clearActiveIdentity,
   clearPinConfig,
@@ -1250,17 +1250,112 @@ function bindGlassSpotlight() {
   });
 }
 
+function normalizeTintLevel(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 40;
+  return Math.min(100, Math.max(10, Math.round(num / 10) * 10));
+}
+
+function applyWallpaperSettings({ wallpaper, tintEnabled, tintLevel } = {}, persist = true) {
+  const validWp = WALLPAPERS.find((w) => w.id === (wallpaper ?? store.settings.wallpaper)) || WALLPAPERS[0];
+  const enabled = tintEnabled !== undefined ? Boolean(tintEnabled) : Boolean(store.settings.wallpaperTintEnabled);
+  const level = normalizeTintLevel(tintLevel !== undefined ? tintLevel : store.settings.wallpaperTintLevel);
+
+  document.documentElement.dataset.wallpaper = validWp.id;
+  document.documentElement.dataset.wallpaperTint = enabled ? 'on' : 'off';
+  document.documentElement.style.setProperty('--wallpaper-tint-opacity', String(level / 100));
+
+  if (persist) {
+    saveSettings({
+      wallpaper: validWp.id,
+      wallpaperTintEnabled: enabled,
+      wallpaperTintLevel: level
+    });
+  }
+  renderWallpaperControls();
+}
+
+function renderWallpaperControls() {
+  const activeWp = store.settings.wallpaper || 'none';
+  const tintEnabled = Boolean(store.settings.wallpaperTintEnabled);
+  const tintLevel = normalizeTintLevel(store.settings.wallpaperTintLevel);
+
+  const markup = WALLPAPERS.map((wp) => {
+    const selected = wp.id === activeWp;
+    return `
+      <button type="button" class="wallpaper-card ${selected ? 'is-selected' : ''} ${tintEnabled ? 'has-tint' : ''}" data-wp-id="${wp.id}" role="radio" aria-checked="${selected}">
+        <span class="wallpaper-thumb" data-wp="${wp.id}">
+          <span class="wallpaper-thumb-tint"></span>
+        </span>
+        <span class="theme-meta">
+          <span class="theme-name">${wp.name}</span>
+          <span class="theme-sub">${wp.subtitle}</span>
+        </span>
+        <span class="theme-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </span>
+      </button>`;
+  }).join('');
+
+  ['settings', 'cover'].forEach((prefix) => {
+    const grid = document.getElementById(`${prefix}-wallpaper-grid`);
+    if (grid) {
+      grid.innerHTML = markup;
+      grid.querySelectorAll('.wallpaper-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyWallpaperSettings({ wallpaper: btn.dataset.wpId }, true);
+        });
+      });
+    }
+
+    const toggle = document.getElementById(`${prefix}-wallpaper-tint`);
+    const box = document.getElementById(`${prefix}-tint-level-box`);
+    const badge = document.getElementById(`${prefix}-tint-level-badge`);
+    const slider = document.getElementById(`${prefix}-tint-slider`);
+    const decBtn = document.getElementById(`${prefix}-tint-dec`);
+    const incBtn = document.getElementById(`${prefix}-tint-inc`);
+
+    if (toggle) toggle.checked = tintEnabled;
+    if (box) box.hidden = !tintEnabled;
+    if (badge) badge.textContent = `${tintLevel}%`;
+    if (slider) slider.value = String(tintLevel);
+    if (decBtn) decBtn.disabled = tintLevel <= 10;
+    if (incBtn) incBtn.disabled = tintLevel >= 100;
+  });
+}
+
+['settings', 'cover'].forEach((prefix) => {
+  document.getElementById(`${prefix}-wallpaper-tint`)?.addEventListener('change', (e) => {
+    applyWallpaperSettings({ tintEnabled: e.target.checked }, true);
+  });
+  document.getElementById(`${prefix}-tint-slider`)?.addEventListener('input', (e) => {
+    applyWallpaperSettings({ tintLevel: Number(e.target.value) }, true);
+  });
+  document.getElementById(`${prefix}-tint-dec`)?.addEventListener('click', () => {
+    const cur = normalizeTintLevel(store.settings.wallpaperTintLevel);
+    applyWallpaperSettings({ tintLevel: Math.max(10, cur - 10) }, true);
+  });
+  document.getElementById(`${prefix}-tint-inc`)?.addEventListener('click', () => {
+    const cur = normalizeTintLevel(store.settings.wallpaperTintLevel);
+    applyWallpaperSettings({ tintLevel: Math.min(100, cur + 10) }, true);
+  });
+});
+
 const coverThemeBtn = document.getElementById('cover-theme-btn');
 if (coverThemeBtn) {
   coverThemeBtn.addEventListener('click', () => {
     pomodoro.resetTrigger();
     renderThemeGrids();
+    renderWallpaperControls();
     openModal('modal-appearance');
   });
 }
 
 function syncSettingsUi() {
   renderThemeGrids();
+  renderWallpaperControls();
   applyAvatarToElement(document.getElementById('settings-avatar-preview'), store.user);
   const removeAvatarBtn = document.getElementById('avatar-remove-btn');
   if (removeAvatarBtn) removeAvatarBtn.hidden = !store.user?.avatarUrl;
@@ -1624,6 +1719,7 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
 
 // ==================== BOOTSTRAP ====================
 applyTheme(store.settings.theme || 'cobalt', false);
+applyWallpaperSettings({}, false);
 initPwa({
   showToast,
   onForceStealthCover: () => {

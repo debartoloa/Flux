@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- **Selectable Wallpapers & Optional 10%-Step Color Overlay:** Added 6 crisp vector/glass wallpapers (**Aurora Pura**, **Topografia**, **Cristallo Hex**, **Costellazioni**, **Onde Liquide**, **Prisma Vetro**) with an optional **"Sovrapponi colore allo sfondo"** toggle flag and a 10%-step intensity control (`10%` to `100%` via slider and `−10%`/`+10%` buttons), persisted in `localStorage` and accessible from both Chat Settings and the Pomodoro appearance modal.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

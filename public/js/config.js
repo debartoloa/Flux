@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 
 export const APP_STATES = Object.freeze({
   COVER_POMODORO: 'COVER_POMODORO',
@@ -70,6 +70,15 @@ export const THEMES = Object.freeze([
   }
 ]);
 
+export const WALLPAPERS = Object.freeze([
+  { id: 'none', name: 'Aurora Pura', subtitle: 'Sfondo classico' },
+  { id: 'topo', name: 'Topografia', subtitle: 'Linee di livello' },
+  { id: 'hexgrid', name: 'Cristallo Hex', subtitle: 'Trama esagonale' },
+  { id: 'constellation', name: 'Costellazioni', subtitle: 'Cielo stellato' },
+  { id: 'waves', name: 'Onde Liquide', subtitle: 'Curve fluide' },
+  { id: 'prism', name: 'Prisma Vetro', subtitle: 'Riflessi diagonali' }
+]);
+
 export const POMODORO_MODES = Object.freeze({
   focus: { label: 'SESSIONE DI FOCUS', seconds: 25 * 60, tip: 'Mantieni la concentrazione per 25 minuti, poi concediti una breve pausa.' },
   shortBreak: { label: 'PAUSA BREVE', seconds: 5 * 60, tip: 'Alzati, bevi un bicchiere d\'acqua e rilassa gli occhi per 5 minuti.' },
@@ -94,6 +103,9 @@ export const STORAGE_KEYS = Object.freeze({
 
 export const DEFAULT_SETTINGS = Object.freeze({
   theme: 'cobalt',
+  wallpaper: 'none',
+  wallpaperTintEnabled: false,
+  wallpaperTintLevel: 40,
   lockOnBackground: true,
   inactivityMinutes: 5,
   wakeLockEnabled: false,
