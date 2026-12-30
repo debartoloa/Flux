@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2026-12-30
 
 ### Added
+- Cloudflare Workers backend port (`worker/`) with `wrangler.jsonc`: D1 SQLite database (`flux-db`), Durable Object (`FluxRealtimeDO`) using the WebSocket Hibernation API, static asset hosting from `public/` (with dynamic `/manifest.json` root path override), observability logs/traces, and optional R2 attachment binding.
 - Stealth Pomodoro focus timer cover screen with Focus / Short Break / Long Break modes, drift-compensated ring countdown, Web Audio chime, daily session counter, and Screen Wake Lock toggle.
 - Anti-false-positive `RESET × 7` unlock trigger with optional client-side 4–6 digit PIN (PBKDF2/SHA-256), quick lock button, `Ctrl+Shift+L` shortcut, `visibilitychange` background lock, and configurable inactivity timeout.
 - Zero-dependency Node.js backend using `node:http`, `node:sqlite`, `node:crypto`, and custom RFC 6455 WebSocket hub (`server/ws-server.js`).

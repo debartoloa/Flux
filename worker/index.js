@@ -1,0 +1,459 @@
+import {
+  createSession,
+  deleteSession,
+  extractBearerToken,
+  getUserByToken,
+  hashPassword,
+  pickAvatarColor,
+  verifyPassword
+} from './auth.js';
+import {
+  formatMessage,
+  formatPublicUser,
+  isConversationMember,
+  MESSAGE_SELECT_SQL,
+  sanitizeFilename
+} from './format.js';
+
+export { FluxRealtimeDO } from './realtime-do.js';
+
+const APP_VERSION = '0.1.0';
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const INLINE_PREVIEW_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'
+]);
+
+function jsonResponse(status, data) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY'
+    }
+  });
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+async function getOnlineSet(env) {
+  try {
+    const stub = env.REALTIME.getByName('flux-global-hub');
+    // Fetch internal presence not needed separately; fallback empty set if not queried
+    void stub;
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const method = request.method;
+
+    try {
+      // Realtime WebSocket upgrade -> Durable Object
+      if (pathname === '/ws') {
+        const stub = env.REALTIME.getByName('flux-global-hub');
+        return stub.fetch(request);
+      }
+
+      // Override manifest.json paths for root-domain Worker deployment
+      if (method === 'GET' && pathname === '/manifest.json') {
+        const assetRes = await env.ASSETS.fetch(request);
+        if (assetRes.ok) {
+          const manifest = await assetRes.json();
+          manifest.id = '/';
+          manifest.start_url = '/';
+          manifest.scope = '/';
+          return new Response(JSON.stringify(manifest, null, 2), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/manifest+json; charset=utf-8',
+              'Cache-Control': 'no-cache'
+            }
+          });
+        }
+        return assetRes;
+      }
+
+      // API Health
+      if (method === 'GET' && pathname === '/api/health') {
+        return jsonResponse(200, {
+          ok: true,
+          version: APP_VERSION,
+          runtime: 'cloudflare-workers',
+          r2Enabled: Boolean(env.ATTACHMENTS)
+        });
+      }
+
+      // Auth: Register
+      if (method === 'POST' && pathname === '/api/auth/register') {
+        const body = await readJson(request);
+        if (!body) return jsonResponse(400, { error: 'Invalid JSON payload.' });
+
+        const username = String(body.username || '').trim().toLowerCase();
+        const displayName = String(body.displayName || username).trim().slice(0, 48);
+        const password = String(body.password || '');
+        const publicKeyJwk = body.publicKeyJwk ? JSON.stringify(body.publicKeyJwk) : null;
+        const keyFingerprint = body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null;
+
+        if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+          return jsonResponse(400, { error: 'Username must be 3-32 characters (letters, numbers, _, ., -).' });
+        }
+        if (password.length < 6) {
+          return jsonResponse(400, { error: 'Password must be at least 6 characters long.' });
+        }
+
+        const existing = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
+        if (existing) {
+          return jsonResponse(409, { error: 'This username is already taken.' });
+        }
+
+        const id = crypto.randomUUID();
+        const now = Date.now();
+        const { hash, salt } = await hashPassword(password);
+        const avatarColor = await pickAvatarColor(username);
+
+        await env.DB.prepare(`
+          INSERT INTO users (
+            id, username, display_name, password_hash, password_salt,
+            avatar_color, status_text, public_key_jwk, key_fingerprint,
+            last_seen_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?)
+        `).bind(
+          id, username, displayName || username, hash, salt,
+          avatarColor, publicKeyJwk, keyFingerprint, now, now
+        ).run();
+
+        const session = await createSession(env.DB, id);
+        const userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+        return jsonResponse(201, {
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: formatPublicUser(userRow, new Set([id]))
+        });
+      }
+
+      // Auth: Login
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJson(request);
+        if (!body) return jsonResponse(400, { error: 'Invalid JSON payload.' });
+
+        const username = String(body.username || '').trim().toLowerCase();
+        const password = String(body.password || '');
+
+        const userRow = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+        if (!userRow || !(await verifyPassword(password, userRow.password_salt, userRow.password_hash))) {
+          return jsonResponse(401, { error: 'Invalid username or password.' });
+        }
+
+        if (body.publicKeyJwk && !userRow.public_key_jwk) {
+          await env.DB.prepare('UPDATE users SET public_key_jwk = ?, key_fingerprint = ? WHERE id = ?')
+            .bind(
+              JSON.stringify(body.publicKeyJwk),
+              body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null,
+              userRow.id
+            ).run();
+        }
+
+        const session = await createSession(env.DB, userRow.id);
+        const refreshed = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userRow.id).first();
+        return jsonResponse(200, {
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: formatPublicUser(refreshed, await getOnlineSet(env))
+        });
+      }
+
+      // Auth: Logout
+      if (method === 'POST' && pathname === '/api/auth/logout') {
+        const token = extractBearerToken(request, url);
+        await deleteSession(env.DB, token);
+        return jsonResponse(200, { ok: true });
+      }
+
+      // Authenticated API routes
+      if (pathname.startsWith('/api/')) {
+        const token = extractBearerToken(request, url);
+        const user = await getUserByToken(env.DB, token);
+        if (!user) {
+          return jsonResponse(401, { error: 'Authentication required or session expired.' });
+        }
+
+        const onlineSet = await getOnlineSet(env);
+
+        if (method === 'GET' && pathname === '/api/me') {
+          return jsonResponse(200, { user: formatPublicUser(user, onlineSet) });
+        }
+
+        if (method === 'PATCH' && pathname === '/api/me') {
+          const body = await readJson(request);
+          if (!body) return jsonResponse(400, { error: 'Invalid JSON payload.' });
+
+          const displayName = body.displayName !== undefined
+            ? String(body.displayName).trim().slice(0, 48) || user.display_name
+            : user.display_name;
+          const statusText = body.statusText !== undefined
+            ? String(body.statusText).trim().slice(0, 80)
+            : user.status_text;
+          const avatarColor = body.avatarColor && /^#[0-9a-fA-F]{6}$/.test(body.avatarColor)
+            ? body.avatarColor
+            : user.avatar_color;
+
+          await env.DB.prepare(
+            'UPDATE users SET display_name = ?, status_text = ?, avatar_color = ? WHERE id = ?'
+          ).bind(displayName, statusText, avatarColor, user.id).run();
+
+          const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+          return jsonResponse(200, { user: formatPublicUser(updated, onlineSet) });
+        }
+
+        if (method === 'PUT' && pathname === '/api/me/public-key') {
+          const body = await readJson(request);
+          if (!body?.publicKeyJwk || typeof body.publicKeyJwk !== 'object') {
+            return jsonResponse(400, { error: 'Valid publicKeyJwk object is required.' });
+          }
+          const fp = body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null;
+          await env.DB.prepare(
+            'UPDATE users SET public_key_jwk = ?, key_fingerprint = ? WHERE id = ?'
+          ).bind(JSON.stringify(body.publicKeyJwk), fp, user.id).run();
+          const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+          return jsonResponse(200, { user: formatPublicUser(updated, onlineSet) });
+        }
+
+        if (method === 'GET' && pathname === '/api/users') {
+          const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+          const res = q
+            ? await env.DB.prepare(`
+                SELECT * FROM users
+                WHERE id != ? AND (LOWER(username) LIKE ? OR LOWER(display_name) LIKE ?)
+                ORDER BY display_name ASC LIMIT 40
+              `).bind(user.id, `%${q}%`, `%${q}%`).all()
+            : await env.DB.prepare(`
+                SELECT * FROM users
+                WHERE id != ?
+                ORDER BY display_name ASC LIMIT 40
+              `).bind(user.id).all();
+          return jsonResponse(200, {
+            users: (res.results || []).map((r) => formatPublicUser(r, onlineSet))
+          });
+        }
+
+        if (method === 'GET' && pathname === '/api/conversations') {
+          const convsRes = await env.DB.prepare(`
+            SELECT * FROM conversations
+            WHERE user_a_id = ? OR user_b_id = ?
+            ORDER BY updated_at DESC
+          `).bind(user.id, user.id).all();
+
+          const conversations = [];
+          for (const c of convsRes.results || []) {
+            const peerId = c.user_a_id === user.id ? c.user_b_id : c.user_a_id;
+            const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(peerId).first();
+            const lastMsgRow = await env.DB.prepare(`
+              ${MESSAGE_SELECT_SQL}
+              WHERE m.conversation_id = ?
+              ORDER BY m.created_at DESC LIMIT 1
+            `).bind(c.id).first();
+            const unreadRow = await env.DB.prepare(`
+              SELECT COUNT(*) AS cnt FROM messages
+              WHERE conversation_id = ? AND recipient_id = ? AND status != 'read'
+            `).bind(c.id, user.id).first();
+
+            conversations.push({
+              id: c.id,
+              createdAt: c.created_at,
+              updatedAt: c.updated_at,
+              peer: formatPublicUser(peerRow, onlineSet),
+              lastMessage: formatMessage(lastMsgRow),
+              unreadCount: Number(unreadRow?.cnt || 0)
+            });
+          }
+          return jsonResponse(200, { conversations });
+        }
+
+        if (method === 'POST' && pathname === '/api/conversations') {
+          const body = await readJson(request);
+          const peerUserId = String(body?.peerUserId || '').trim();
+          if (!peerUserId || peerUserId === user.id) {
+            return jsonResponse(400, { error: 'Valid peerUserId is required.' });
+          }
+          const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(peerUserId).first();
+          if (!peerRow) return jsonResponse(404, { error: 'User not found.' });
+
+          const [userA, userB] = [user.id, peerUserId].sort();
+          let conv = await env.DB.prepare(
+            'SELECT * FROM conversations WHERE user_a_id = ? AND user_b_id = ?'
+          ).bind(userA, userB).first();
+
+          if (!conv) {
+            const convId = crypto.randomUUID();
+            const now = Date.now();
+            await env.DB.prepare(
+              'INSERT INTO conversations (id, user_a_id, user_b_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+            ).bind(convId, userA, userB, now, now).run();
+            conv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(convId).first();
+          }
+
+          const lastMsgRow = await env.DB.prepare(`
+            ${MESSAGE_SELECT_SQL}
+            WHERE m.conversation_id = ?
+            ORDER BY m.created_at DESC LIMIT 1
+          `).bind(conv.id).first();
+          const unreadRow = await env.DB.prepare(`
+            SELECT COUNT(*) AS cnt FROM messages
+            WHERE conversation_id = ? AND recipient_id = ? AND status != 'read'
+          `).bind(conv.id, user.id).first();
+
+          return jsonResponse(200, {
+            conversation: {
+              id: conv.id,
+              createdAt: conv.created_at,
+              updatedAt: conv.updated_at,
+              peer: formatPublicUser(peerRow, onlineSet),
+              lastMessage: formatMessage(lastMsgRow),
+              unreadCount: Number(unreadRow?.cnt || 0)
+            }
+          });
+        }
+
+        const msgMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
+        if (method === 'GET' && msgMatch) {
+          const conversationId = decodeURIComponent(msgMatch[1]);
+          const conv = await isConversationMember(env.DB, conversationId, user.id);
+          if (!conv) return jsonResponse(403, { error: 'Forbidden.' });
+
+          const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 60), 1), 200);
+          const before = Number(url.searchParams.get('before') || 0);
+
+          const res = before > 0
+            ? await env.DB.prepare(`
+                ${MESSAGE_SELECT_SQL}
+                WHERE m.conversation_id = ? AND m.created_at < ?
+                ORDER BY m.created_at DESC LIMIT ?
+              `).bind(conversationId, before, limit).all()
+            : await env.DB.prepare(`
+                ${MESSAGE_SELECT_SQL}
+                WHERE m.conversation_id = ?
+                ORDER BY m.created_at DESC LIMIT ?
+              `).bind(conversationId, limit).all();
+
+          const rows = (res.results || []).reverse();
+          return jsonResponse(200, { messages: rows.map(formatMessage) });
+        }
+
+        // POST /api/attachments (unencrypted R2 upload)
+        if (method === 'POST' && pathname === '/api/attachments') {
+          if (!env.ATTACHMENTS) {
+            return jsonResponse(503, {
+              error: 'Allegati non ancora attivi: abilita Cloudflare R2 nella dashboard Cloudflare e collega il bucket "flux-attachments".'
+            });
+          }
+          const conversationId = String(request.headers.get('X-Conversation-Id') || '').trim();
+          if (!conversationId) return jsonResponse(400, { error: 'Missing X-Conversation-Id header.' });
+          const conv = await isConversationMember(env.DB, conversationId, user.id);
+          if (!conv) return jsonResponse(403, { error: 'Forbidden.' });
+
+          const contentLength = Number(request.headers.get('Content-Length') || 0);
+          if (contentLength > MAX_UPLOAD_BYTES) {
+            return jsonResponse(413, { error: 'File exceeds maximum size of 50 MB.' });
+          }
+
+          const originalName = sanitizeFilename(request.headers.get('X-File-Name'));
+          const mimeType = String(request.headers.get('Content-Type') || 'application/octet-stream')
+            .split(';')[0].trim() || 'application/octet-stream';
+
+          const attachmentId = crypto.randomUUID();
+          const dotIdx = originalName.lastIndexOf('.');
+          const ext = dotIdx >= 0 ? originalName.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 16) : '';
+          const storedName = `${attachmentId}${ext}`;
+
+          const bytes = await request.arrayBuffer();
+          if (bytes.byteLength === 0) return jsonResponse(400, { error: 'Cannot upload an empty file.' });
+          if (bytes.byteLength > MAX_UPLOAD_BYTES) return jsonResponse(413, { error: 'File exceeds maximum size of 50 MB.' });
+
+          await env.ATTACHMENTS.put(storedName, bytes, {
+            httpMetadata: { contentType: mimeType }
+          });
+
+          const createdAt = Date.now();
+          await env.DB.prepare(`
+            INSERT INTO attachments (id, conversation_id, uploader_id, original_name, stored_name, mime_type, size_bytes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(attachmentId, conversationId, user.id, originalName, storedName, mimeType, bytes.byteLength, createdAt).run();
+
+          return jsonResponse(201, {
+            attachment: {
+              id: attachmentId,
+              conversationId,
+              originalName,
+              mimeType,
+              sizeBytes: bytes.byteLength,
+              createdAt,
+              url: `/api/attachments/${attachmentId}`
+            }
+          });
+        }
+
+        // GET /api/attachments/:id
+        const attMatch = pathname.match(/^\/api\/attachments\/([^/]+)$/);
+        if (method === 'GET' && attMatch) {
+          if (!env.ATTACHMENTS) {
+            return jsonResponse(503, {
+              error: 'Allegati non ancora attivi: abilita Cloudflare R2 nella dashboard.'
+            });
+          }
+          const attachmentId = decodeURIComponent(attMatch[1]);
+          const row = await env.DB.prepare(`
+            SELECT a.*, c.user_a_id, c.user_b_id
+            FROM attachments a
+            JOIN conversations c ON c.id = a.conversation_id
+            WHERE a.id = ?
+          `).bind(attachmentId).first();
+          if (!row) return jsonResponse(404, { error: 'Attachment not found.' });
+          if (row.user_a_id !== user.id && row.user_b_id !== user.id) {
+            return jsonResponse(403, { error: 'Forbidden.' });
+          }
+
+          const obj = await env.ATTACHMENTS.get(row.stored_name);
+          if (!obj) return jsonResponse(404, { error: 'Attachment file missing in R2.' });
+
+          const mode = url.searchParams.get('mode') || 'download';
+          const mimeLower = String(row.mime_type || '').toLowerCase().split(';')[0].trim();
+          const dispositionType = mode === 'preview' && INLINE_PREVIEW_MIMES.has(mimeLower) ? 'inline' : 'attachment';
+          const asciiFallback = row.original_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");
+          const utf8Encoded = encodeURIComponent(row.original_name);
+
+          return new Response(obj.body, {
+            status: 200,
+            headers: {
+              'Content-Type': row.mime_type || 'application/octet-stream',
+              'Content-Length': String(row.size_bytes),
+              'Content-Disposition': `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'private, max-age=3600'
+            }
+          });
+        }
+
+        return jsonResponse(404, { error: 'API endpoint not found.' });
+      }
+
+      // Static PWA assets from public/
+      return env.ASSETS.fetch(request);
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'worker_error', path: pathname, message: err?.message || String(err) }));
+      return jsonResponse(500, { error: err?.message || 'Internal server error.' });
+    }
+  }
+};

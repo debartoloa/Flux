@@ -110,11 +110,24 @@ AGY-FLUX/
 
 ---
 
-## Quick Start
+## Cloudflare Workers Deployment (D1 + Durable Objects + Optional R2)
 
-**Live Frontend Demo (GitHub Pages):** https://debartoloa.github.io/Flux/
+Flux also includes a serverless Cloudflare Workers backend in `worker/` configured via `wrangler.jsonc`:
+- **Static PWA frontend:** served directly from `./public` via Workers Static Assets (`manifest.json` paths are dynamically rewritten to `/` at the edge).
+- **Database:** Cloudflare **D1** (`flux-db`, schema in `worker/schema.sql`).
+- **Realtime WebSocket:** **Durable Object** (`FluxRealtimeDO`) using the WebSocket Hibernation API.
+- **Attachments (unencrypted):** Cloudflare **R2** (optional binding `ATTACHMENTS`; enable R2 in the Cloudflare Dashboard, create bucket `flux-attachments`, and uncomment the `r2_buckets` block in `wrangler.jsonc`).
 
-> **Note:** GitHub Pages serves only the static PWA frontend (`public/`) via `.github/workflows/pages.yml` (the working Pomodoro stealth timer and installable shell). Authentication, realtime WebSocket messaging, SQLite storage, and file uploads require running the Node.js backend (`server/server.js`) locally or on a Node.js host.
+```bash
+# Deploy to Cloudflare Workers
+npx wrangler deploy
+```
+
+## Quick Start (Local Node.js)
+
+**Live Frontend Demo (GitHub Pages — static timer only):** https://debartoloa.github.io/Flux/
+
+> **Note:** GitHub Pages serves only the static PWA frontend (`public/`) via `.github/workflows/pages.yml` (the working Pomodoro stealth timer and installable shell). For full authentication, realtime messaging, and storage, use the **Cloudflare Workers** deployment above or run `server/server.js` locally.
 
 **Requirement:** Node.js `v22.5+` (verified on `v24.15.0`). No `npm install` needed.
 

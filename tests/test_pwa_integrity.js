@@ -93,6 +93,7 @@ check('All JS files pass node --check syntax validation', () => {
     path.join(PUBLIC_DIR, 'js'),
     path.join(PUBLIC_DIR),
     path.join(ROOT, 'server'),
+    path.join(ROOT, 'worker'),
     path.join(ROOT, 'scripts'),
     path.join(ROOT, 'tests')
   ];
