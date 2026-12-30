@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 export const APP_STATES = Object.freeze({
   COVER_POMODORO: 'COVER_POMODORO',
@@ -72,11 +72,13 @@ export const THEMES = Object.freeze([
 
 export const WALLPAPERS = Object.freeze([
   { id: 'none', name: 'Aurora Pura', subtitle: 'Sfondo classico' },
-  { id: 'topo', name: 'Topografia', subtitle: 'Linee di livello' },
-  { id: 'hexgrid', name: 'Cristallo Hex', subtitle: 'Trama esagonale' },
-  { id: 'constellation', name: 'Costellazioni', subtitle: 'Cielo stellato' },
-  { id: 'waves', name: 'Onde Liquide', subtitle: 'Curve fluide' },
-  { id: 'prism', name: 'Prisma Vetro', subtitle: 'Riflessi diagonali' }
+  { id: 'silk', name: 'Seta Fluida', subtitle: 'Onde satinate' },
+  { id: 'glass', name: 'Vetro Liquido', subtitle: 'Riflessi ottici' },
+  { id: 'doodle', name: 'Notte Doodle', subtitle: 'Trama minimalista' },
+  { id: 'monolith', name: 'Monolite', subtitle: 'Pietra e vetro' },
+  { id: 'botanical', name: 'Ombre Zen', subtitle: 'Foglie su vetro' },
+  { id: 'cosmos', name: 'Cosmo Sottile', subtitle: 'Stelle e foschia' },
+  { id: 'atelier', name: 'Luce Radente', subtitle: 'Architettura LED' }
 ]);
 
 export const POMODORO_MODES = Object.freeze({

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-30
+
+### Changed
+- **Real High-Resolution Wallpapers (`public/assets/wallpapers/`):** Replaced all inline SVG tiling patterns with 7 curated monochrome high-resolution JPEG wallpapers generated in Google Flow (**Seta Fluida**, **Vetro Liquido**, **Notte Doodle**, **Monolite**, **Ombre Zen**, **Cosmo Sottile**, **Luce Radente**) alongside **Aurora Pura** in a symmetrical 2×4 grid.
+- Upgraded the 10%-step color overlay to use `mix-blend-mode: color` inside isolated stacking layers (`.ambient-bg` and `.chat-wallpaper-layer`) so highlights, shadows, and photographic textures stay razor-sharp when tinted by the active theme.
+- Wallpapers are intentionally cached at runtime on first use (kept out of `PRECACHE_ASSETS`) to keep Service Worker updates lightweight and instant.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

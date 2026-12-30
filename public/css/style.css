@@ -331,6 +331,7 @@ body {
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  isolation: isolate;
 }
 
 .ambient-orb {
@@ -368,58 +369,82 @@ body {
   animation: orbDrift3 30s ease-in-out infinite alternate;
 }
 
-/* ==================== WALLPAPERS & OPTIONAL COLOR TINT OVERLAY ==================== */
+/* ==================== HIGH-RES WALLPAPERS & COLOR-GRADED TINT OVERLAY ==================== */
 .wallpaper-pattern,
 .wallpaper-tint {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  transition: opacity 0.28s ease, background 0.35s ease;
+  transition: opacity 0.3s ease, background 0.35s ease;
 }
 
 .wallpaper-pattern {
   opacity: 0;
-  background-repeat: repeat;
+  background-repeat: no-repeat;
+  background-size: cover;
   background-position: center;
 }
 
-:root[data-wallpaper="topo"] .wallpaper-pattern,
-.wallpaper-thumb[data-wp="topo"] {
+:root[data-wallpaper="silk"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="silk"] {
   opacity: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%2394a3b8' stroke-opacity='0.22' stroke-width='1.3'%3E%3Cpath d='M0 40 C60 10, 120 70, 240 40'/%3E%3Cpath d='M0 95 C70 60, 140 130, 240 95'/%3E%3Cpath d='M0 155 C80 120, 160 190, 240 155'/%3E%3Cpath d='M0 210 C60 185, 130 235, 240 210'/%3E%3Ccircle cx='120' cy='120' r='36' stroke-opacity='0.18'/%3E%3Ccircle cx='120' cy='120' r='64' stroke-opacity='0.13'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 260px 260px;
+  background-image: url("../assets/wallpapers/silk.jpg");
+  background-size: cover;
+  background-position: center;
 }
 
-:root[data-wallpaper="hexgrid"] .wallpaper-pattern,
-.wallpaper-thumb[data-wp="hexgrid"] {
+:root[data-wallpaper="glass"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="glass"] {
   opacity: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='84' viewBox='0 0 96 84'%3E%3Cg fill='none' stroke='%23cbd5e1' stroke-opacity='0.18' stroke-width='1.1'%3E%3Cpolygon points='24,2 72,2 94,42 72,82 24,82 2,42'/%3E%3Cline x1='24' y1='2' x2='72' y2='82' stroke-opacity='0.07'/%3E%3Cline x1='72' y1='2' x2='24' y2='82' stroke-opacity='0.07'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 96px 84px;
+  background-image: url("../assets/wallpapers/glass.jpg");
+  background-size: cover;
+  background-position: center;
 }
 
-:root[data-wallpaper="constellation"] .wallpaper-pattern,
-.wallpaper-thumb[data-wp="constellation"] {
+:root[data-wallpaper="doodle"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="doodle"] {
   opacity: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cg stroke='%23cbd5e1' stroke-opacity='0.14' stroke-width='1'%3E%3Cline x1='28' y1='42' x2='92' y2='74'/%3E%3Cline x1='92' y1='74' x2='168' y2='48'/%3E%3Cline x1='92' y1='74' x2='124' y2='156'/%3E%3Cline x1='124' y1='156' x2='192' y2='184'/%3E%3Cline x1='28' y1='42' x2='54' y2='168'/%3E%3C/g%3E%3Cg fill='%23e2e8f0' fill-opacity='0.55'%3E%3Ccircle cx='28' cy='42' r='2.2'/%3E%3Ccircle cx='92' cy='74' r='2.6'/%3E%3Ccircle cx='168' cy='48' r='1.8'/%3E%3Ccircle cx='124' cy='156' r='2.4'/%3E%3Ccircle cx='192' cy='184' r='1.8'/%3E%3Ccircle cx='54' cy='168' r='2'/%3E%3Ccircle cx='182' cy='112' r='1.4' fill-opacity='0.35'/%3E%3Ccircle cx='40' cy='112' r='1.2' fill-opacity='0.35'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 220px 220px;
+  background-image: url("../assets/wallpapers/doodle.jpg");
+  background-size: cover;
+  background-position: center;
 }
 
-:root[data-wallpaper="waves"] .wallpaper-pattern,
-.wallpaper-thumb[data-wp="waves"] {
+:root[data-wallpaper="monolith"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="monolith"] {
   opacity: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180' viewBox='0 0 320 180'%3E%3Cpath fill='%23cbd5e1' fill-opacity='0.08' d='M0 72 Q80 28 160 72 T320 72 L320 180 L0 180 Z'/%3E%3Cpath fill='%2394a3b8' fill-opacity='0.09' d='M0 118 Q80 78 160 118 T320 118 L320 180 L0 180 Z'/%3E%3Cpath fill='none' stroke='%23e2e8f0' stroke-opacity='0.18' stroke-width='1.2' d='M0 72 Q80 28 160 72 T320 72'/%3E%3C/svg%3E");
-  background-size: 320px 180px;
+  background-image: url("../assets/wallpapers/monolith.jpg");
+  background-size: cover;
+  background-position: center;
 }
 
-:root[data-wallpaper="prism"] .wallpaper-pattern,
-.wallpaper-thumb[data-wp="prism"] {
+:root[data-wallpaper="botanical"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="botanical"] {
   opacity: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cpolygon fill='%23e2e8f0' fill-opacity='0.07' points='0,0 120,0 60,200 0,200'/%3E%3Cpolygon fill='%23cbd5e1' fill-opacity='0.06' points='120,0 200,0 200,140 80,200'/%3E%3Cline x1='0' y1='200' x2='200' y2='0' stroke='%23ffffff' stroke-opacity='0.16' stroke-width='1.2'/%3E%3Cline x1='60' y1='200' x2='200' y2='60' stroke='%23ffffff' stroke-opacity='0.10' stroke-width='1'/%3E%3C/svg%3E");
-  background-size: 200px 200px;
+  background-image: url("../assets/wallpapers/botanical.jpg");
+  background-size: cover;
+  background-position: center;
 }
 
+:root[data-wallpaper="cosmos"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="cosmos"] {
+  opacity: 1;
+  background-image: url("../assets/wallpapers/cosmos.jpg");
+  background-size: cover;
+  background-position: center;
+}
+
+:root[data-wallpaper="atelier"] .wallpaper-pattern,
+.wallpaper-thumb[data-wp="atelier"] {
+  opacity: 1;
+  background-image: url("../assets/wallpapers/atelier.jpg");
+  background-size: cover;
+  background-position: center;
+}
+
+/* Color-graded tint overlay: preserves 100% of highlights, shadows, and texture detail */
 .wallpaper-tint {
   background: var(--wallpaper-tint-grad);
+  mix-blend-mode: color;
   opacity: 0;
 }
 
@@ -428,7 +453,11 @@ body {
 }
 
 :root[data-theme="frost"] .wallpaper-pattern {
-  filter: invert(0.65) contrast(1.15);
+  filter: brightness(1.12) saturate(0.85);
+}
+
+:root[data-theme="frost"] .wallpaper-tint {
+  mix-blend-mode: screen;
 }
 
 #app-container {
@@ -1616,6 +1645,7 @@ a {
   z-index: 0;
   pointer-events: none;
   background: var(--bg-canvas-grad);
+  isolation: isolate;
 }
 
 .chat-empty {
@@ -2610,20 +2640,24 @@ a {
 }
 
 .wallpaper-thumb {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
   flex-shrink: 0;
   position: relative;
   overflow: hidden;
   background-color: var(--bg-canvas);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  isolation: isolate;
 }
 
 .wallpaper-thumb-tint {
   position: absolute;
   inset: 0;
   background: var(--wallpaper-tint-grad);
+  mix-blend-mode: color;
   opacity: 0;
   transition: opacity 0.2s ease;
 }
