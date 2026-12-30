@@ -1,4 +1,4 @@
-# Flux (`v0.4.2`)
+# Flux (`v0.4.3`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes in Settings.
 
@@ -129,7 +129,7 @@ Flux also includes a serverless Cloudflare Workers backend in `worker/` configur
 - **Static PWA frontend:** served directly from `./public` via Workers Static Assets (`manifest.json` paths are dynamically rewritten to `/` at the edge).
 - **Database:** Cloudflare **D1** (`flux-db`, schema in `worker/schema.sql`).
 - **Realtime WebSocket:** **Durable Object** (`FluxRealtimeDO`) using the WebSocket Hibernation API.
-- **Attachments (unencrypted):** Cloudflare **R2** (optional binding `ATTACHMENTS`; enable R2 in the Cloudflare Dashboard, create bucket `flux-attachments`, and uncomment the `r2_buckets` block in `wrangler.jsonc`).
+- **Attachments (unencrypted):** Works out of the box via chunked **D1** storage (`attachment_chunks`, 256 KB chunks, up to **15 MB** per file) even when Cloudflare R2 is not enabled; automatically switches to **Cloudflare R2** (up to **50 MB**) if the optional `ATTACHMENTS` binding is enabled in `wrangler.jsonc`.
 
 ```bash
 # Manual deploy to Cloudflare Workers

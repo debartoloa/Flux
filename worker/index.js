@@ -24,12 +24,32 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.4.2';
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const APP_VERSION = '0.4.3';
+const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
+const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
 const MAX_ACTIVE_INVITES = 10;
 const INLINE_PREVIEW_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'
 ]);
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
 
 function jsonResponse(status, data) {
   return new Response(JSON.stringify(data), {
@@ -101,6 +121,8 @@ export default {
           version: APP_VERSION,
           runtime: 'cloudflare-workers',
           r2Enabled: Boolean(env.ATTACHMENTS),
+          attachmentsStorage: env.ATTACHMENTS ? 'r2' : 'd1',
+          maxUploadMb: env.ATTACHMENTS ? 50 : 15,
           pushEnabled: isVapidConfigured(env)
         });
       }
@@ -685,21 +707,20 @@ export default {
           return jsonResponse(200, { messages: rows.map(formatMessage) });
         }
 
-        // POST /api/attachments (unencrypted R2 upload)
+        // POST /api/attachments (unencrypted upload: R2 when enabled, D1 chunked storage fallback)
         if (method === 'POST' && pathname === '/api/attachments') {
-          if (!env.ATTACHMENTS) {
-            return jsonResponse(503, {
-              error: 'Allegati non ancora attivi: abilita Cloudflare R2 nella dashboard Cloudflare e collega il bucket "flux-attachments".'
-            });
-          }
+          const useR2 = Boolean(env.ATTACHMENTS);
+          const maxBytes = useR2 ? MAX_R2_UPLOAD_BYTES : MAX_D1_UPLOAD_BYTES;
+          const maxMb = Math.round(maxBytes / (1024 * 1024));
+
           const conversationId = String(request.headers.get('X-Conversation-Id') || '').trim();
           if (!conversationId) return jsonResponse(400, { error: 'Missing X-Conversation-Id header.' });
           const conv = await isConversationMember(env.DB, conversationId, user.id);
           if (!conv) return jsonResponse(403, { error: 'Forbidden.' });
 
           const contentLength = Number(request.headers.get('Content-Length') || 0);
-          if (contentLength > MAX_UPLOAD_BYTES) {
-            return jsonResponse(413, { error: 'File exceeds maximum size of 50 MB.' });
+          if (contentLength > maxBytes) {
+            return jsonResponse(413, { error: `Il file supera il limite massimo di ${maxMb} MB.` });
           }
 
           const originalName = sanitizeFilename(request.headers.get('X-File-Name'));
@@ -711,19 +732,51 @@ export default {
           const ext = dotIdx >= 0 ? originalName.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 16) : '';
           const storedName = `${attachmentId}${ext}`;
 
-          const bytes = await request.arrayBuffer();
-          if (bytes.byteLength === 0) return jsonResponse(400, { error: 'Cannot upload an empty file.' });
-          if (bytes.byteLength > MAX_UPLOAD_BYTES) return jsonResponse(413, { error: 'File exceeds maximum size of 50 MB.' });
-
-          await env.ATTACHMENTS.put(storedName, bytes, {
-            httpMetadata: { contentType: mimeType }
-          });
+          const arrayBuf = await request.arrayBuffer();
+          if (arrayBuf.byteLength === 0) return jsonResponse(400, { error: 'Impossibile caricare un file vuoto.' });
+          if (arrayBuf.byteLength > maxBytes) {
+            return jsonResponse(413, { error: `Il file supera il limite massimo di ${maxMb} MB.` });
+          }
 
           const createdAt = Date.now();
-          await env.DB.prepare(`
-            INSERT INTO attachments (id, conversation_id, uploader_id, original_name, stored_name, mime_type, size_bytes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          `).bind(attachmentId, conversationId, user.id, originalName, storedName, mimeType, bytes.byteLength, createdAt).run();
+          if (useR2) {
+            await env.ATTACHMENTS.put(storedName, arrayBuf, {
+              httpMetadata: { contentType: mimeType }
+            });
+            await env.DB.prepare(`
+              INSERT INTO attachments (id, conversation_id, uploader_id, original_name, stored_name, mime_type, size_bytes, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(attachmentId, conversationId, user.id, originalName, storedName, mimeType, arrayBuf.byteLength, createdAt).run();
+          } else {
+            // Store metadata first, then write 256 KB base64 chunks in D1 batches
+            await env.DB.prepare(`
+              INSERT INTO attachments (id, conversation_id, uploader_id, original_name, stored_name, mime_type, size_bytes, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(attachmentId, conversationId, user.id, originalName, storedName, mimeType, arrayBuf.byteLength, createdAt).run();
+
+            try {
+              const allBytes = new Uint8Array(arrayBuf);
+              const insertChunkStmt = env.DB.prepare(
+                'INSERT INTO attachment_chunks (attachment_id, chunk_index, data_b64) VALUES (?, ?, ?)'
+              );
+              const pending = [];
+              let chunkIndex = 0;
+              for (let offset = 0; offset < allBytes.length; offset += D1_CHUNK_BYTES) {
+                const slice = allBytes.subarray(offset, Math.min(offset + D1_CHUNK_BYTES, allBytes.length));
+                pending.push(insertChunkStmt.bind(attachmentId, chunkIndex, bytesToBase64(slice)));
+                chunkIndex += 1;
+                if (pending.length >= 6) {
+                  await env.DB.batch(pending.splice(0, pending.length));
+                }
+              }
+              if (pending.length > 0) {
+                await env.DB.batch(pending);
+              }
+            } catch (chunkErr) {
+              await env.DB.prepare('DELETE FROM attachments WHERE id = ?').bind(attachmentId).run().catch(() => {});
+              throw chunkErr;
+            }
+          }
 
           return jsonResponse(201, {
             attachment: {
@@ -731,21 +784,16 @@ export default {
               conversationId,
               originalName,
               mimeType,
-              sizeBytes: bytes.byteLength,
+              sizeBytes: arrayBuf.byteLength,
               createdAt,
               url: `/api/attachments/${attachmentId}`
             }
           });
         }
 
-        // GET /api/attachments/:id
+        // GET /api/attachments/:id (serves from R2 if present, otherwise streams from D1 chunks)
         const attMatch = pathname.match(/^\/api\/attachments\/([^/]+)$/);
         if (method === 'GET' && attMatch) {
-          if (!env.ATTACHMENTS) {
-            return jsonResponse(503, {
-              error: 'Allegati non ancora attivi: abilita Cloudflare R2 nella dashboard.'
-            });
-          }
           const attachmentId = decodeURIComponent(attMatch[1]);
           const row = await env.DB.prepare(`
             SELECT a.*, c.user_a_id, c.user_b_id
@@ -758,25 +806,63 @@ export default {
             return jsonResponse(403, { error: 'Forbidden.' });
           }
 
-          const obj = await env.ATTACHMENTS.get(row.stored_name);
-          if (!obj) return jsonResponse(404, { error: 'Attachment file missing in R2.' });
-
           const mode = url.searchParams.get('mode') || 'download';
           const mimeLower = String(row.mime_type || '').toLowerCase().split(';')[0].trim();
           const dispositionType = mode === 'preview' && INLINE_PREVIEW_MIMES.has(mimeLower) ? 'inline' : 'attachment';
           const asciiFallback = row.original_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");
           const utf8Encoded = encodeURIComponent(row.original_name);
+          const responseHeaders = {
+            'Content-Type': row.mime_type || 'application/octet-stream',
+            'Content-Length': String(row.size_bytes),
+            'Content-Disposition': `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, max-age=3600'
+          };
 
-          return new Response(obj.body, {
-            status: 200,
-            headers: {
-              'Content-Type': row.mime_type || 'application/octet-stream',
-              'Content-Length': String(row.size_bytes),
-              'Content-Disposition': `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
-              'X-Content-Type-Options': 'nosniff',
-              'Cache-Control': 'private, max-age=3600'
+          if (env.ATTACHMENTS) {
+            const obj = await env.ATTACHMENTS.get(row.stored_name);
+            if (obj) {
+              return new Response(obj.body, { status: 200, headers: responseHeaders });
+            }
+          }
+
+          // Stream from D1 attachment_chunks in small batches to keep Worker memory low
+          const firstChunk = await env.DB.prepare(
+            'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index = 0'
+          ).bind(attachmentId).first();
+          if (!firstChunk) {
+            return jsonResponse(404, { error: 'Attachment binary data not found.' });
+          }
+
+          const db = env.DB;
+          let nextIndex = 0;
+          const stream = new ReadableStream({
+            async pull(controller) {
+              try {
+                if (nextIndex === 0) {
+                  controller.enqueue(base64ToBytes(firstChunk.data_b64));
+                  nextIndex = 1;
+                  return;
+                }
+                const res = await db.prepare(
+                  'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index >= ? ORDER BY chunk_index ASC LIMIT 4'
+                ).bind(attachmentId, nextIndex).all();
+                const rows = res.results || [];
+                if (rows.length === 0) {
+                  controller.close();
+                  return;
+                }
+                for (const c of rows) {
+                  controller.enqueue(base64ToBytes(c.data_b64));
+                  nextIndex = c.chunk_index + 1;
+                }
+              } catch (streamErr) {
+                controller.error(streamErr);
+              }
             }
           });
+
+          return new Response(stream, { status: 200, headers: responseHeaders });
         }
 
         return jsonResponse(404, { error: 'API endpoint not found.' });

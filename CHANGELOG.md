@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-30
+
+### Added
+- **Built-in D1 Chunked Attachment Storage (`attachment_chunks`):** Unencrypted file uploads/downloads on Cloudflare Workers now work immediately out of the box (up to 15 MB per file via 256 KB base64 chunks + streaming `ReadableStream` download) even when Cloudflare R2 is not enabled on the account, while still seamlessly supporting R2 (up to 50 MB) if configured.
+
 ## [0.4.2] - 2026-12-30
 
 ### Fixed
