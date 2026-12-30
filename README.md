@@ -119,9 +119,13 @@ Flux also includes a serverless Cloudflare Workers backend in `worker/` configur
 - **Attachments (unencrypted):** Cloudflare **R2** (optional binding `ATTACHMENTS`; enable R2 in the Cloudflare Dashboard, create bucket `flux-attachments`, and uncomment the `r2_buckets` block in `wrangler.jsonc`).
 
 ```bash
-# Deploy to Cloudflare Workers
+# Manual deploy to Cloudflare Workers
 npx wrangler deploy
 ```
+
+**Automatic Deploy on `git push` to `main`:**
+- **Option A — Cloudflare Workers Builds (recommended, no secrets):** In the Cloudflare Dashboard open **Workers & Pages → `flux` → Settings → Builds → Connect GitHub**, select `debartoloa/Flux`, branch `main`, and deploy command `npx wrangler deploy`.
+- **Option B — GitHub Actions (`.github/workflows/cloudflare-deploy.yml`):** Add the `CLOUDFLARE_API_TOKEN` repository secret (with *Edit Cloudflare Workers* permissions) alongside `CLOUDFLARE_ACCOUNT_ID` in **Settings → Secrets and variables → Actions**. Every push touching `public/`, `worker/`, or `wrangler.jsonc` deploys automatically.
 
 ## Quick Start (Local Node.js)
 
