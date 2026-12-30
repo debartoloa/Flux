@@ -112,7 +112,7 @@ AGY-FLUX/
 
 ## Quick Start
 
-**Live Frontend Demo (GitHub Pages):** https://debartoloa.github.io/AGY-FLUX/
+**Live Frontend Demo (GitHub Pages):** https://debartoloa.github.io/Flux/
 
 > **Note:** GitHub Pages serves only the static PWA frontend (`public/`) via `.github/workflows/pages.yml` (the working Pomodoro stealth timer and installable shell). Authentication, realtime WebSocket messaging, SQLite storage, and file uploads require running the Node.js backend (`server/server.js`) locally or on a Node.js host.
 
