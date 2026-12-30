@@ -1,0 +1,148 @@
+# Flux (`v0.1.0`)
+
+**Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode").
+
+The entire project runs with **zero external npm dependencies** and **zero frontend build step**:
+- **Frontend (`public/`):** Pure Vanilla HTML5, CSS3, and ES6 Modules (`type="module"`), Web Crypto API, IndexedDB, Service Worker (Network-First), Screen Wake Lock, and mobile/iOS standalone support.
+- **Backend (`server/`):** Native Node.js v24 HTTP server with built-in `node:sqlite` (`DatabaseSync`), `node:crypto`, streaming file storage, and a clean RFC 6455 WebSocket hub (`server/ws-server.js`).
+
+---
+
+## Features
+
+- **Stealth Pomodoro Cover (`COVER_POMODORO`):**
+  - Opens directly into a working Pomodoro timer (`Focus 25m`, `Short Break 5m`, `Long Break 15m`) with drift-compensated countdown, animated SVG ring, Web Audio completion chime, daily session counter, and optional Screen Wake Lock.
+  - Zero chat strings, icons, or notifications appear while locked.
+- **Secret Unlock (`RESET × 7`) with Anti-False-Positive Logic:**
+  - Press the **RESET** button **7 times** consecutively within a controlled timing window (`60 ms <= gap <= 1200 ms`, total window `<= 5000 ms`).
+  - Counter automatically resets on slow gaps, ultra-fast double-bounce clicks, mode changes, Start/Pause, Skip, `visibilitychange`, or window `blur`.
+  - Optionally protected by a 4–6 digit client-side PIN (PBKDF2/SHA-256 + random salt) configurable in Settings.
+  - Instant lock back to the Pomodoro screen via the Quick Lock button, `Ctrl+Shift+L`, background `visibilitychange`, or configurable inactivity timeout.
+- **1:1 Private Messaging:**
+  - Multi-conversation sidebar with search, last message preview, timestamps, unread badges, and quick switching.
+  - User profile management (display name, avatar color, status text).
+- **Realtime Presence & Activity:**
+  - Live `online`, `offline`, and `last seen` via WebSocket heartbeat (20s ping/45s sweep) and clean disconnect.
+  - Realtime `typing...` indicator in both header and message stream.
+- **Client-Side Encrypted Text (Text Only):**
+  - Every text message is encrypted on the client with **ECDH P-256** key agreement, **HKDF-SHA-256**, and **AES-GCM-256** (random 12-byte IV + conversation ID as AAD).
+  - The server stores **only ciphertext**, IV, algorithm label, and minimal routing metadata.
+  - Private keys live in IndexedDB (`flux_e2ee_v1`) with passphrase-protected JSON export/import backup.
+- **Delivery & Read Receipts:**
+  - 1 gray tick: `sent` (persisted on server)
+  - 2 gray ticks: `delivered` (pushed to recipient device)
+  - 2 cyan ticks: `read` (opened in active chat, with timestamp details on click)
+- **Unencrypted Attachments:**
+  - Any file format supported via file picker or drag & drop.
+  - Uploaded and downloaded directly in plaintext for fast streaming, inline image lightbox preview, inline PDF preview, upload progress bar, and original filename/size preservation.
+- **PWA & Discreet Notifications:**
+  - Installable on desktop and mobile (`manifest.json` with neutral timer icon, inline base64 `apple-touch-icon`, Network-First Service Worker, and in-app update banner).
+  - Discreet browser notifications never expose sender names, message text, or chat context.
+
+---
+
+## Project Structure
+
+```text
+AGY-FLUX/
+├── public/
+│   ├── index.html                  # App shell (Pomodoro, PIN, Auth, Chat, Modals)
+│   ├── manifest.json               # PWA manifest (neutral "Flux" timer metadata)
+│   ├── sw.js                       # Network-First Service Worker + update handler
+│   ├── .well-known/assetlinks.json # Android TWA placeholder
+│   ├── css/style.css               # Obsidian dark theme, responsive layout, scrollbars
+│   ├── js/
+│   │   ├── config.js               # APP_VERSION, FSM enum, Pomodoro & stealth thresholds
+│   │   ├── state.js                # FSM transitions & centralized store
+│   │   ├── pomodoro.js             # Timer loop, chime, Wake Lock, RESET x 7 detector
+│   │   ├── crypto.js               # ECDH P-256 + HKDF + AES-GCM-256 + PBKDF2 PIN
+│   │   ├── api.js                  # REST fetch wrapper + XHR attachment upload
+│   │   ├── realtime.js             # WebSocket client with reconnect & heartbeat
+│   │   ├── pwa.js                  # SW update checker, install flow, discreet notify
+│   │   ├── ui-chat.js              # Chat list, bubbles, ticks, attachment cards
+│   │   └── app.js                  # Bootstrap, lock/unlock flows, event wiring
+│   └── assets/
+│       ├── icons/                  # SVG + PNG (180, 192, 512)
+│       └── screenshots/            # narrow.png (540x720), wide.png (1280x720)
+├── server/
+│   ├── server.js                   # HTTP static + REST API + WS upgrade entrypoint
+│   ├── db.js                       # SQLite schema & helpers (node:sqlite)
+│   ├── auth.js                     # scrypt password hashing, sessions, rate limiting
+│   ├── uploads.js                  # Streaming plaintext upload & authorized download
+│   └── ws-server.js                # RFC 6455 WebSocket hub (presence, receipts, relay)
+├── scripts/
+│   └── generate-assets.js          # Pure Node PNG icon & screenshot generator
+├── tests/
+│   ├── test_pwa_integrity.js       # Manifest, icons, PRECACHE_ASSETS & JS syntax check
+│   ├── test_e2e_server.js          # Full E2E test (auth, E2EE, DB check, WS, files)
+│   ├── run_all.sh                  # Unified CLI runner
+│   └── README.md
+├── start.bat                       # Windows launcher
+├── start.sh                        # Linux/macOS launcher
+├── package.json
+├── CHANGELOG.md
+└── README.md
+```
+
+---
+
+## REST API & WebSocket Reference
+
+### REST Endpoints
+- `GET /api/health` — Server status & version.
+- `POST /api/auth/register` — Register user (`username`, `displayName`, `password`, optional `publicKeyJwk`, `keyFingerprint`).
+- `POST /api/auth/login` — Authenticate and issue opaque Bearer token.
+- `POST /api/auth/logout` — Revoke current session token.
+- `GET /api/me` / `PATCH /api/me` — Read or update profile (`displayName`, `statusText`, `avatarColor`).
+- `PUT /api/me/public-key` — Publish/update device `publicKeyJwk` and `keyFingerprint`.
+- `GET /api/users?q=` — Search users to open 1:1 chats.
+- `GET /api/conversations` / `POST /api/conversations` — List or get/create 1:1 conversation.
+- `GET /api/conversations/:id/messages?limit=60&before=<ts>` — Paginated encrypted messages + attachment metadata.
+- `POST /api/attachments` — Raw binary plaintext upload (`X-Conversation-Id`, `X-File-Name`, `Content-Type`).
+- `GET /api/attachments/:id?mode=preview|download` — Authorized file streaming.
+
+### WebSocket (`/ws`)
+- Client sends first frame: `{ "type": "auth", "token": "<bearer>" }`
+- Heartbeat: `{ "type": "ping" }` → `{ "type": "pong", "ts": ... }`
+- Presence: `presence:snapshot`, `presence:update`
+- Messaging: `message:send` → `message:ack` (`sent`) → `message:new` + `message:status` (`delivered`) → `message:read` → `message:status` (`read`)
+- Typing: `typing:start` / `typing:stop` → `typing:update`
+
+---
+
+## Quick Start
+
+**Live Frontend Demo (GitHub Pages):** https://debartoloa.github.io/AGY-FLUX/
+
+> **Note:** GitHub Pages serves only the static PWA frontend (`public/`) via `.github/workflows/pages.yml` (the working Pomodoro stealth timer and installable shell). Authentication, realtime WebSocket messaging, SQLite storage, and file uploads require running the Node.js backend (`server/server.js`) locally or on a Node.js host.
+
+**Requirement:** Node.js `v22.5+` (verified on `v24.15.0`). No `npm install` needed.
+
+```bash
+# 1. Start the server (or double-click start.bat / run ./start.sh)
+npm start
+
+# 2. Open http://localhost:3000 in two browsers/tabs
+# 3. On the Pomodoro timer, press RESET 7 times quickly to unlock
+# 4. Register two accounts (e.g. alice and bob) and start a 1:1 chat
+```
+
+To regenerate icons and screenshots:
+```bash
+npm run assets
+```
+
+To run the automated test suite:
+```bash
+npm test
+```
+
+---
+
+## Security Notes & Limitations
+
+1. **Text-Only E2EE:** Only message text is encrypted client-side (`ECDH P-256` + `HKDF-SHA-256` + `AES-GCM-256`). Attachments (images, PDFs, documents, generic files) are intentionally **not encrypted** so previews and downloads remain fast and compatible.
+2. **Metadata Visibility:** The server sees sender/recipient IDs, conversation IDs, timestamps, delivery/read states, online presence, and attachment names/sizes/MIME types.
+3. **Client-Side Disguise Limitations:** The Pomodoro cover provides casual visual privacy ("shoulder-surfing" protection) and rapid locking. It does not conceal network traffic, installed PWA files, or browser storage from someone with forensic access to the device.
+4. **Device Key Lifecycle:** Private keys are stored locally in IndexedDB. If browser data is cleared without exporting a key backup JSON, previously encrypted text messages cannot be decrypted.
+5. **HTTPS Requirement:** In production, deploy behind HTTPS (TLS) so `window.crypto.subtle`, Service Workers, and `navigator.wakeLock` operate in a Secure Context (`http://localhost` works locally).

@@ -1,0 +1,345 @@
+import { buildAttachmentUrl } from './api.js';
+import { store } from './state.js';
+
+export function formatTime(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function formatDateTime(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString('it-IT', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function formatDateLabel(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Oggi';
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Ieri';
+  return d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatLastSeen(online, lastSeenAt) {
+  if (online) return 'online';
+  if (!lastSeenAt) return 'offline';
+  const diffSec = Math.floor((Date.now() - lastSeenAt) / 1000);
+  if (diffSec < 60) return 'ultimo accesso ora';
+  if (diffSec < 3600) return `ultimo accesso ${Math.floor(diffSec / 60)} min fa`;
+  return `ultimo accesso ${formatDateTime(lastSeenAt)}`;
+}
+
+function getInitials(name) {
+  const parts = String(name || '?').trim().split(/\s+/);
+  return parts.length >= 2
+    ? (parts[0][0] + parts[1][0]).toUpperCase()
+    : parts[0].slice(0, 2).toUpperCase();
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function tickSvg(status) {
+  if (status === 'read') {
+    return `<span class="tick-icon is-read" title="Letto">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 6 7 17l-5-5"></path>
+        <path d="m22 10-7.5 7.5L13 16"></path>
+      </svg>
+    </span>`;
+  }
+  if (status === 'delivered') {
+    return `<span class="tick-icon" title="Consegnato">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 6 7 17l-5-5"></path>
+        <path d="m22 10-7.5 7.5L13 16"></path>
+      </svg>
+    </span>`;
+  }
+  return `<span class="tick-icon" title="Inviato al server">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 6 9 17l-5-5"></path>
+    </svg>
+  </span>`;
+}
+
+export function bindScrollableHoverFix() {
+  document.querySelectorAll('.scrollable').forEach((node) => {
+    if (node.dataset.scrollBound) return;
+    node.dataset.scrollBound = '1';
+    node.addEventListener('mouseenter', () => {
+      node.classList.add('scroll-hover');
+      node.scrollTop = node.scrollTop;
+    });
+    node.addEventListener('mouseleave', () => {
+      node.classList.remove('scroll-hover');
+      node.scrollTop = node.scrollTop;
+    });
+  });
+}
+
+export function renderMeHeader() {
+  const meAvatar = document.getElementById('me-avatar');
+  const meName = document.getElementById('me-displayname');
+  if (!store.user) return;
+  meAvatar.textContent = getInitials(store.user.displayName || store.user.username);
+  meAvatar.style.background = store.user.avatarColor || '#10b981';
+  meName.textContent = store.user.displayName || store.user.username;
+}
+
+export function renderWsStatus(status) {
+  const pill = document.getElementById('ws-status-pill');
+  const text = document.getElementById('ws-status-text');
+  pill.classList.toggle('is-online', status === 'connected');
+  if (status === 'connected') text.textContent = 'Connesso';
+  else if (status === 'connecting') text.textContent = 'Connessione...';
+  else text.textContent = 'Offline';
+}
+
+export function renderChatList({ filterText = '', onSelectConversation }) {
+  const listEl = document.getElementById('chat-list');
+  const q = filterText.trim().toLowerCase();
+
+  const items = store.conversations.filter((conv) => {
+    if (!q) return true;
+    const name = `${conv.peer?.displayName || ''} ${conv.peer?.username || ''}`.toLowerCase();
+    return name.includes(q);
+  });
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="loading-inline" style="padding:28px 16px;text-align:center;">
+        <span>${q ? 'Nessuna conversazione trovata.' : 'Nessuna chat attiva. Tocca "+" per iniziare.'}</span>
+      </div>`;
+    return;
+  }
+
+  listEl.innerHTML = items.map((conv) => {
+    const peer = conv.peer || {};
+    const online = store.onlineUsers.has(peer.id) || Boolean(peer.online);
+    const isTyping = Boolean(store.typingByConv.get(conv.id));
+    const isSelected = conv.id === store.activeConversationId;
+    const lastMsg = conv.lastMessage;
+
+    let previewText = 'Nuova conversazione';
+    if (isTyping) {
+      previewText = 'sta scrivendo...';
+    } else if (lastMsg) {
+      const dec = store.decryptedCache.get(lastMsg.id);
+      if (lastMsg.attachment && !lastMsg.ciphertext) {
+        previewText = `📎 ${lastMsg.attachment.originalName}`;
+      } else if (dec?.text) {
+        previewText = dec.text;
+      } else if (dec?.error) {
+        previewText = '🔒 Messaggio cifrato';
+      } else if (lastMsg.ciphertext) {
+        previewText = '🔒 Messaggio cifrato';
+      }
+    }
+
+    const timeText = lastMsg ? formatTime(lastMsg.createdAt) : '';
+    const unread = conv.unreadCount || 0;
+
+    return `
+      <button type="button" class="chat-list-item ${isSelected ? 'is-selected' : ''}" data-conv-id="${escapeHtml(conv.id)}">
+        <div class="avatar-wrap">
+          <div class="avatar" style="background:${escapeHtml(peer.avatarColor || '#10b981')}">${escapeHtml(getInitials(peer.displayName || peer.username))}</div>
+          <span class="presence-dot ${online ? 'is-online' : ''}"></span>
+        </div>
+        <div class="chat-item-body">
+          <div class="chat-item-top">
+            <span class="chat-item-name">${escapeHtml(peer.displayName || peer.username)}</span>
+            <span class="chat-item-time">${escapeHtml(timeText)}</span>
+          </div>
+          <div class="chat-item-bottom">
+            <span class="chat-item-preview ${isTyping ? 'is-typing' : ''}">${escapeHtml(previewText)}</span>
+            ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+          </div>
+        </div>
+      </button>`;
+  }).join('');
+
+  listEl.querySelectorAll('.chat-list-item').forEach((btn) => {
+    btn.addEventListener('click', () => onSelectConversation(btn.dataset.convId));
+  });
+}
+
+export function renderActiveHeader(conv) {
+  const peer = conv?.peer;
+  if (!peer) return;
+  const avatar = document.getElementById('peer-avatar');
+  const name = document.getElementById('peer-name');
+  const presence = document.getElementById('peer-presence');
+
+  avatar.textContent = getInitials(peer.displayName || peer.username);
+  avatar.style.background = peer.avatarColor || '#10b981';
+  name.textContent = peer.displayName || peer.username;
+
+  const isTyping = Boolean(store.typingByConv.get(conv.id));
+  const online = store.onlineUsers.has(peer.id) || Boolean(peer.online);
+  presence.classList.toggle('is-typing', isTyping);
+  presence.classList.toggle('is-online', !isTyping && online);
+
+  if (isTyping) {
+    presence.textContent = 'sta scrivendo...';
+  } else {
+    presence.textContent = formatLastSeen(online, peer.lastSeenAt);
+  }
+}
+
+export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false }) {
+  const listEl = document.getElementById('messages-list');
+  const scrollArea = document.getElementById('messages-scroll');
+  const typingBubble = document.getElementById('typing-bubble');
+  const msgs = store.messagesByConv.get(conv.id) || [];
+
+  const wasNearBottom = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 120;
+
+  let lastDate = '';
+  const html = msgs.map((msg) => {
+    const mine = store.user && msg.senderId === store.user.id;
+    const dateLabel = formatDateLabel(msg.createdAt);
+    let divider = '';
+    if (dateLabel !== lastDate) {
+      lastDate = dateLabel;
+      divider = `<div class="date-divider">${escapeHtml(dateLabel)}</div>`;
+    }
+
+    let attachmentHtml = '';
+    if (msg.attachment) {
+      const att = msg.attachment;
+      const mime = (att.mimeType || '').toLowerCase();
+      const previewUrl = buildAttachmentUrl(att.id, 'preview');
+      const downloadUrl = buildAttachmentUrl(att.id, 'download');
+
+      if (mime.startsWith('image/')) {
+        attachmentHtml = `
+          <div class="att-image-wrap" data-preview-type="image" data-url="${escapeHtml(previewUrl)}" data-dl="${escapeHtml(downloadUrl)}" data-name="${escapeHtml(att.originalName)}">
+            <img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(att.originalName)}" loading="lazy">
+          </div>
+          <div class="att-card" style="padding:6px 8px;">
+            <div class="att-info">
+              <div class="att-name">${escapeHtml(att.originalName)}</div>
+              <div class="att-size">${escapeHtml(formatFileSize(att.sizeBytes))} · non cifrato</div>
+            </div>
+            <a class="btn-secondary btn-xs" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(att.originalName)}">Scarica</a>
+          </div>`;
+      } else {
+        const isPdf = mime === 'application/pdf';
+        attachmentHtml = `
+          <div class="att-card">
+            <div class="att-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+            </div>
+            <div class="att-info">
+              <div class="att-name">${escapeHtml(att.originalName)}</div>
+              <div class="att-size">${escapeHtml(formatFileSize(att.sizeBytes))} · non cifrato</div>
+            </div>
+            <div class="att-actions">
+              ${isPdf ? `<button type="button" class="btn-secondary btn-xs" data-preview-type="pdf" data-url="${escapeHtml(previewUrl)}" data-dl="${escapeHtml(downloadUrl)}" data-name="${escapeHtml(att.originalName)}">Apri</button>` : ''}
+              <a class="btn-secondary btn-xs" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(att.originalName)}">Scarica</a>
+            </div>
+          </div>`;
+      }
+    }
+
+    let textHtml = '';
+    if (msg.ciphertext) {
+      const dec = store.decryptedCache.get(msg.id);
+      if (dec?.error) {
+        textHtml = `<div class="msg-text is-error">🔒 ${escapeHtml(dec.error)}</div>`;
+      } else if (dec?.text !== undefined) {
+        textHtml = `<div class="msg-text">${escapeHtml(dec.text)}</div>`;
+      } else {
+        textHtml = `<div class="msg-text is-error">Decifratura in corso...</div>`;
+      }
+    }
+
+    const receiptSummary = mine
+      ? `Inviato: ${formatDateTime(msg.createdAt)} · Consegnato: ${formatDateTime(msg.deliveredAt)} · Letto: ${formatDateTime(msg.readAt)}`
+      : `Ricevuto: ${formatDateTime(msg.createdAt)}`;
+
+    return `
+      ${divider}
+      <div class="msg-row ${mine ? 'is-mine' : 'is-peer'}" data-msg-id="${escapeHtml(msg.id)}">
+        <div class="msg-bubble">
+          ${attachmentHtml}
+          ${textHtml}
+          <div class="msg-meta" data-toggle-receipt="1">
+            <span>${escapeHtml(formatTime(msg.createdAt))}</span>
+            ${mine ? tickSvg(msg.status) : ''}
+          </div>
+        </div>
+        <div class="msg-receipt-detail" hidden>${escapeHtml(receiptSummary)}</div>
+      </div>`;
+  }).join('');
+
+  listEl.innerHTML = html;
+
+  listEl.querySelectorAll('[data-toggle-receipt]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const detail = el.closest('.msg-row')?.querySelector('.msg-receipt-detail');
+      if (detail) detail.hidden = !detail.hidden;
+    });
+  });
+
+  listEl.querySelectorAll('[data-preview-type]').forEach((el) => {
+    el.addEventListener('click', () => {
+      onOpenLightbox({
+        type: el.dataset.previewType,
+        url: el.dataset.url,
+        downloadUrl: el.dataset.dl,
+        name: el.dataset.name
+      });
+    });
+  });
+
+  typingBubble.hidden = !store.typingByConv.get(conv.id);
+
+  if (scrollToBottom || wasNearBottom) {
+    scrollArea.scrollTop = scrollArea.scrollHeight;
+  }
+}
+
+export function renderPendingFile(file) {
+  const bar = document.getElementById('pending-file-bar');
+  const name = document.getElementById('pending-file-name');
+  const size = document.getElementById('pending-file-size');
+  if (!file) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  name.textContent = file.name;
+  size.textContent = `(${formatFileSize(file.size)})`;
+}
+
+export function renderUploadProgress(percent, active) {
+  const wrap = document.getElementById('upload-progress-wrap');
+  const bar = document.getElementById('upload-progress-bar');
+  const label = document.getElementById('upload-progress-label');
+  wrap.hidden = !active;
+  bar.style.width = `${percent}%`;
+  label.textContent = `Caricamento ${percent}%`;
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0b0f17"/>
+  <circle cx="256" cy="256" r="186" fill="#111827" stroke="#334155" stroke-width="4" stroke-opacity="0.65"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#1e293b" stroke-width="26"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#10b981" stroke-width="26" stroke-linecap="round"
+    stroke-dasharray="722 981" transform="rotate(-90 256 256)"/>
+  <line x1="256" y1="134" x2="256" y2="148" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
+  <line x1="256" y1="364" x2="256" y2="378" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
+  <line x1="134" y1="256" x2="148" y2="256" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
+  <line x1="364" y1="256" x2="378" y2="256" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
+  <line x1="256" y1="256" x2="256" y2="184" stroke="#f1f5f9" stroke-width="13" stroke-linecap="round"/>
+  <line x1="256" y1="256" x2="305" y2="284" stroke="#34d399" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="16" fill="#f1f5f9"/>
+  <circle cx="256" cy="256" r="7" fill="#10b981"/>
+</svg>

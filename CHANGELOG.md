@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-30
+
+### Added
+- Stealth Pomodoro focus timer cover screen with Focus / Short Break / Long Break modes, drift-compensated ring countdown, Web Audio chime, daily session counter, and Screen Wake Lock toggle.
+- Anti-false-positive `RESET × 7` unlock trigger with optional client-side 4–6 digit PIN (PBKDF2/SHA-256), quick lock button, `Ctrl+Shift+L` shortcut, `visibilitychange` background lock, and configurable inactivity timeout.
+- Zero-dependency Node.js backend using `node:http`, `node:sqlite`, `node:crypto`, and custom RFC 6455 WebSocket hub (`server/ws-server.js`).
+- 1:1 private messaging with conversation search, unread badges, user profiles, realtime presence (`online` / `offline` / `last seen`), and `typing...` indicators.
+- Client-side end-to-end encryption for text messages only (`ECDH P-256` + `HKDF-SHA-256` + `AES-GCM-256`), IndexedDB private key vault, safety code verification, and passphrase-encrypted key backup export/import.
+- Realtime single/double/colored delivery and read receipts with per-message timestamps.
+- Unencrypted binary attachment upload (file picker & drag-and-drop) with progress bar, inline image lightbox, PDF preview, and authorized download preserving original filename and size.
+- Installable PWA configuration (`manifest.json`, inline base64 `apple-touch-icon`, generated PNG icons & screenshots, Network-First `sw.js` with multi-trigger update notifications, discreet web notifications).
+- Pure Node asset generator (`scripts/generate-assets.js`), cross-platform launchers (`start.bat`, `start.sh`), and automated CLI integrity + E2E test suite (`tests/`).

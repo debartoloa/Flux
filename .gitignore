@@ -1,0 +1,16 @@
+# Data and runtime uploads
+server/data/
+server/uploads/
+
+# Test temporary output
+tests/output/
+
+# Dependencies and environment
+node_modules/
+.env
+.env.local
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

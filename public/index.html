@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Flux — Focus Timer</title>
+  <meta name="description" content="Minimal focus timer and deep work companion.">
+
+  <!-- PWA & iOS Standalone compliance -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Flux">
+  <meta name="theme-color" content="#0b0f17">
+
+  <!-- Cache-busting headers -->
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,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">
+
+  <link rel="stylesheet" href="./css/style.css?v=0.1.0">
+</head>
+<body>
+  <div id="app-container">
+    <!-- ==================== VIEW 1: STEALTH POMODORO COVER ==================== -->
+    <section id="cover-view" class="view view-cover" aria-label="Focus Timer">
+      <header class="app-header">
+        <div class="header-left">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="9" stroke-opacity="0.28"></circle>
+              <path d="M12 3a9 9 0 1 1-7.8 4.5"></path>
+              <path d="M12 7v5l3 2"></path>
+            </svg>
+          </div>
+          <span class="brand-name">Flux</span>
+          <button id="version-badge" class="version-pill" type="button" title="Controlla aggiornamenti">
+            <span id="version-label">v0.1.0</span>
+            <span id="version-dot" class="status-dot-mini" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="header-right">
+          <button id="cover-wakelock-btn" class="icon-btn" type="button" title="Schermo sempre acceso" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+          <button id="cover-sound-btn" class="icon-btn is-active" type="button" title="Suono fine sessione" aria-pressed="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+          <button id="cover-install-btn" class="btn-install-chip" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Installa App</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="cover-main">
+        <div class="cover-card">
+          <div class="mode-switcher" role="tablist" aria-label="Modalità timer">
+            <button class="mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="focus">Focus</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="shortBreak">Pausa Breve</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="longBreak">Pausa Lunga</button>
+          </div>
+
+          <div class="timer-ring-wrap">
+            <svg class="timer-ring-svg" viewBox="0 0 280 280" aria-hidden="true">
+              <circle class="ring-track" cx="140" cy="140" r="122"></circle>
+              <circle id="timer-ring-progress" class="ring-progress" cx="140" cy="140" r="122"></circle>
+            </svg>
+            <div class="timer-readout">
+              <span id="timer-phase-label" class="timer-phase">SESSIONE DI FOCUS</span>
+              <div id="timer-display" class="timer-digits">25:00</div>
+              <span id="timer-cycle-label" class="timer-sub">Ciclo 1 di 4</span>
+            </div>
+          </div>
+
+          <div class="cover-actions">
+            <button id="timer-toggle-btn" class="btn-primary btn-cta-lg" type="button">
+              <svg id="timer-toggle-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+              <span id="timer-toggle-label">Avvia</span>
+            </button>
+
+            <div class="secondary-grid">
+              <button id="timer-reset-btn" class="btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+                <span>Reset</span>
+              </button>
+              <button id="timer-skip-btn" class="btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                  <line x1="19" y1="5" x2="19" y2="19"></line>
+                </svg>
+                <span>Salta</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="cover-footer-stats">
+            <div class="cycle-dots" id="cycle-dots" aria-label="Avanzamento ciclo">
+              <span class="cycle-dot is-current"></span>
+              <span class="cycle-dot"></span>
+              <span class="cycle-dot"></span>
+              <span class="cycle-dot"></span>
+            </div>
+            <div class="daily-stat">
+              <span id="daily-focus-count">0</span> sessioni completate oggi
+            </div>
+          </div>
+        </div>
+
+        <p id="cover-status-line" class="cover-tip" aria-live="polite">
+          Mantieni la concentrazione per 25 minuti, poi concediti una breve pausa.
+        </p>
+      </main>
+    </section>
+
+    <!-- ==================== VIEW 2: OPTIONAL PIN CHALLENGE ==================== -->
+    <section id="pin-view" class="view view-overlay" hidden aria-label="Verifica PIN">
+      <div class="overlay-card pin-card">
+        <div class="overlay-icon">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <h2>Inserisci PIN</h2>
+        <p class="muted-text">Codice di sblocco configurato sul dispositivo.</p>
+
+        <div id="pin-dots" class="pin-dots" aria-live="polite"></div>
+        <div id="pin-error" class="form-error" role="alert" hidden></div>
+
+        <div class="pin-keypad" id="pin-keypad">
+          <button type="button" class="pin-key" data-digit="1">1</button>
+          <button type="button" class="pin-key" data-digit="2">2</button>
+          <button type="button" class="pin-key" data-digit="3">3</button>
+          <button type="button" class="pin-key" data-digit="4">4</button>
+          <button type="button" class="pin-key" data-digit="5">5</button>
+          <button type="button" class="pin-key" data-digit="6">6</button>
+          <button type="button" class="pin-key" data-digit="7">7</button>
+          <button type="button" class="pin-key" data-digit="8">8</button>
+          <button type="button" class="pin-key" data-digit="9">9</button>
+          <button type="button" class="pin-key pin-key-fn" id="pin-cancel-btn">Esci</button>
+          <button type="button" class="pin-key" data-digit="0">0</button>
+          <button type="button" class="pin-key pin-key-fn" id="pin-backspace-btn" aria-label="Cancella">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"></path>
+              <line x1="18" y1="9" x2="12" y2="15"></line>
+              <line x1="12" y1="9" x2="18" y2="15"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: AUTH GATE ==================== -->
+    <section id="auth-view" class="view view-overlay" hidden aria-label="Accesso">
+      <div class="overlay-card auth-card">
+        <div class="auth-header">
+          <div class="brand-mark brand-mark-lg" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+          </div>
+          <h2>Flux Private</h2>
+          <p class="muted-text">Messaggistica 1:1 con testo cifrato end-to-end.</p>
+        </div>
+
+        <div class="mode-switcher auth-tabs" role="tablist">
+          <button class="mode-tab is-active" type="button" data-auth-tab="login">Accedi</button>
+          <button class="mode-tab" type="button" data-auth-tab="register">Registrati</button>
+        </div>
+
+        <form id="auth-form" class="auth-form" novalidate>
+          <div class="field-group">
+            <label for="auth-username">Username</label>
+            <input id="auth-username" type="text" autocomplete="username" placeholder="es. alice" required>
+          </div>
+
+          <div class="field-group" id="auth-displayname-group" hidden>
+            <label for="auth-displayname">Nome visualizzato</label>
+            <input id="auth-displayname" type="text" autocomplete="name" placeholder="es. Alice Rossi">
+          </div>
+
+          <div class="field-group">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" type="password" autocomplete="current-password" placeholder="Minimo 6 caratteri" required>
+          </div>
+
+          <div id="auth-error" class="form-error" role="alert" hidden></div>
+
+          <button id="auth-submit-btn" class="btn-primary btn-block" type="submit">
+            <span id="auth-submit-label">Accedi</span>
+          </button>
+        </form>
+
+        <button id="auth-back-cover-btn" class="btn-secondary btn-block auth-back-btn" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Torna al timer</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: CHAT WORKSPACE ==================== -->
+    <section id="chat-view" class="view view-chat" hidden aria-label="Conversazioni private">
+      <div class="chat-shell" id="chat-shell">
+        <!-- Sidebar -->
+        <aside class="chat-sidebar" aria-label="Lista chat">
+          <header class="sidebar-header">
+            <div class="me-cluster">
+              <div id="me-avatar" class="avatar avatar-sm">?</div>
+              <div class="me-meta">
+                <div id="me-displayname" class="me-name">Utente</div>
+                <div class="conn-indicator" id="ws-status-pill">
+                  <span class="conn-dot"></span>
+                  <span id="ws-status-text">Connessione...</span>
+                </div>
+              </div>
+            </div>
+            <div class="sidebar-actions">
+              <button id="new-chat-btn" class="icon-btn" type="button" title="Nuova chat 1:1">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                  <line x1="12" y1="7" x2="12" y2="13"></line>
+                  <line x1="9" y1="10" x2="15" y2="10"></line>
+                </svg>
+              </button>
+              <button id="open-settings-btn" class="icon-btn" type="button" title="Impostazioni">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3"></circle>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+              </button>
+              <button id="quick-lock-btn" class="icon-btn icon-btn-warning" type="button" title="Blocco rapido (Ctrl+Shift+L)">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <div class="sidebar-search">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="chat-search-input" type="search" placeholder="Cerca conversazioni...">
+          </div>
+
+          <div id="chat-list" class="chat-list scrollable" role="list"></div>
+        </aside>
+
+        <!-- Active Chat Pane -->
+        <main class="chat-pane" id="chat-pane">
+          <!-- Empty state when no conversation selected -->
+          <div id="chat-empty-state" class="chat-empty">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <path d="m9 12 2 2 4-4"></path>
+              </svg>
+            </div>
+            <h3>Seleziona una conversazione</h3>
+            <p class="muted-text">I messaggi di testo sono cifrati lato client con AES-GCM-256. Gli allegati sono trasmessi in chiaro per anteprime rapide.</p>
+            <button id="empty-new-chat-btn" class="btn-primary" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>Nuova chat</span>
+            </button>
+          </div>
+
+          <!-- Active conversation UI -->
+          <div id="active-chat-container" class="active-chat" hidden>
+            <header class="chat-header">
+              <div class="chat-header-left">
+                <button id="mobile-back-btn" class="icon-btn mobile-only" type="button" aria-label="Torna alla lista">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <div id="peer-avatar" class="avatar avatar-sm">?</div>
+                <div class="peer-meta">
+                  <div id="peer-name" class="peer-name">Contatto</div>
+                  <div id="peer-presence" class="peer-presence">offline</div>
+                </div>
+              </div>
+              <div class="chat-header-right">
+                <button id="e2ee-info-btn" class="e2ee-pill" type="button" title="Informazioni cifratura testo">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                  <span class="e2ee-pill-text">Testo cifrato</span>
+                </button>
+                <button id="chat-quick-lock-btn" class="icon-btn icon-btn-warning" type="button" title="Blocco rapido">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+                    <line x1="12" y1="2" x2="12" y2="12"></line>
+                  </svg>
+                </button>
+              </div>
+            </header>
+
+            <div id="chat-error-banner" class="error-banner" role="alert" hidden>
+              <span id="chat-error-text"></span>
+              <button id="chat-error-retry-btn" class="btn-secondary btn-xs" type="button">Riprova</button>
+            </div>
+
+            <div id="messages-scroll" class="messages-area scrollable">
+              <div id="messages-loading" class="loading-inline" hidden>
+                <span class="spinner"></span>
+                <span>Caricamento messaggi...</span>
+              </div>
+              <div id="messages-list" class="messages-list"></div>
+              <div id="typing-bubble" class="typing-indicator" hidden>
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+
+            <!-- Drag and drop overlay -->
+            <div id="drop-overlay" class="drop-overlay" hidden>
+              <div class="drop-box">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <p>Rilascia il file per allegarlo</p>
+                <span class="muted-text">Gli allegati vengono inviati non cifrati</span>
+              </div>
+            </div>
+
+            <!-- Composer -->
+            <footer class="composer">
+              <div id="pending-file-bar" class="pending-file-bar" hidden>
+                <div class="pending-file-info">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                  </svg>
+                  <span id="pending-file-name">file.pdf</span>
+                  <span id="pending-file-size" class="muted-text">(0 KB)</span>
+                  <span class="badge-plain">Non cifrato</span>
+                </div>
+                <button id="pending-file-remove" class="icon-btn icon-btn-xs" type="button" title="Rimuovi allegato">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+              </div>
+
+              <div id="upload-progress-wrap" class="upload-progress-wrap" hidden>
+                <div class="progress-track">
+                  <div id="upload-progress-bar" class="progress-bar"></div>
+                </div>
+                <span id="upload-progress-label" class="progress-label">Caricamento 0%</span>
+              </div>
+
+              <div class="composer-row">
+                <input id="file-input" type="file" hidden>
+                <button id="attach-btn" class="icon-btn" type="button" title="Allega file (non cifrato)">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                  </svg>
+                </button>
+                <textarea id="message-input" rows="1" placeholder="Scrivi un messaggio cifrato..."></textarea>
+                <button id="send-btn" class="btn-primary send-btn" type="button" aria-label="Invia">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="22" y1="2" x2="11" y2="13"></line>
+                    <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                  </svg>
+                </button>
+              </div>
+            </footer>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ==================== MODALS ==================== -->
+    <!-- New Chat Modal -->
+    <div id="modal-new-chat" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Nuova conversazione 1:1</h3>
+          <button class="icon-btn modal-close" data-close-modal="modal-new-chat" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <input id="user-search-input" type="search" class="modal-search" placeholder="Cerca per username o nome...">
+          <div id="user-search-results" class="user-list scrollable"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="modal-settings" class="modal-backdrop" hidden>
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3>Impostazioni</h3>
+          <button class="icon-btn modal-close" data-close-modal="modal-settings" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body scrollable">
+          <div class="settings-section">
+            <h4>Profilo</h4>
+            <div class="field-group">
+              <label for="settings-displayname">Nome visualizzato</label>
+              <input id="settings-displayname" type="text" maxlength="48">
+            </div>
+            <div class="field-group">
+              <label for="settings-status">Stato</label>
+              <input id="settings-status" type="text" maxlength="80" placeholder="Disponibile">
+            </div>
+            <button id="settings-save-profile-btn" class="btn-primary btn-sm" type="button">Salva profilo</button>
+            <div id="settings-profile-msg" class="inline-feedback" hidden></div>
+          </div>
+
+          <div class="settings-section">
+            <h4>Sicurezza &amp; Copertura</h4>
+            <div class="setting-row">
+              <div>
+                <strong>Blocco automatico in background</strong>
+                <p class="muted-text">Torna subito al timer Pomodoro quando esci dalla scheda/app.</p>
+              </div>
+              <input id="setting-lock-bg" type="checkbox" class="toggle-switch" checked>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Timeout inattività</strong>
+                <p class="muted-text">Ritorno automatico alla copertura dopo assenza di interazione.</p>
+              </div>
+              <select id="setting-inactivity-min" class="select-input">
+                <option value="1">1 min</option>
+                <option value="3">3 min</option>
+                <option value="5" selected>5 min</option>
+                <option value="15">15 min</option>
+                <option value="0">Disattivo</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Schermo sempre acceso (Wake Lock)</strong>
+                <p class="muted-text">Impedisce lo spegnimento dello schermo durante l'uso.</p>
+              </div>
+              <input id="setting-wakelock" type="checkbox" class="toggle-switch">
+            </div>
+            <div class="setting-row">
+              <div>
+                <strong>Notifiche discrete</strong>
+                <p class="muted-text">Mostra avvisi neutri ("Aggiornamento Flux") senza testo o mittente.</p>
+              </div>
+              <input id="setting-discreet-notif" type="checkbox" class="toggle-switch">
+            </div>
+            <div class="setting-row setting-row-col">
+              <div>
+                <strong>PIN opzionale dopo RESET × 7</strong>
+                <p class="muted-text">Stato attuale: <span id="pin-status-label">Disattivo</span></p>
+              </div>
+              <div class="btn-row">
+                <input id="setting-pin-input" type="password" inputmode="numeric" maxlength="6" placeholder="4-6 cifre" class="pin-setup-input">
+                <button id="setting-pin-save-btn" class="btn-secondary btn-sm" type="button">Imposta PIN</button>
+                <button id="setting-pin-clear-btn" class="btn-secondary btn-sm" type="button" hidden>Rimuovi</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h4>Chiavi Crittografiche (solo testo)</h4>
+            <p class="muted-text">Fingerprint locale: <code id="settings-my-fp" class="mono-code">—</code></p>
+            <div class="btn-row">
+              <button id="export-keys-btn" class="btn-secondary btn-sm" type="button">Esporta backup</button>
+              <label class="btn-secondary btn-sm file-btn">
+                Importa backup
+                <input id="import-keys-input" type="file" accept=".json" hidden>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section settings-section-footer">
+            <button id="settings-install-btn" class="btn-secondary btn-sm" type="button" hidden>Installa App</button>
+            <button id="logout-btn" class="btn-warning btn-sm" type="button">Esci dall'account</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- E2EE Info Modal -->
+    <div id="modal-e2ee" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Sicurezza Conversazione</h3>
+          <button class="icon-btn modal-close" data-close-modal="modal-e2ee" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="e2ee-detail-box">
+            <strong>Testo cifrato end-to-end (ECDH P-256 + AES-GCM-256)</strong>
+            <p class="muted-text">Il server memorizza esclusivamente il testo cifrato e i metadati minimi di instradamento.</p>
+          </div>
+          <div class="e2ee-detail-box e2ee-warn-box">
+            <strong>Allegati non cifrati</strong>
+            <p class="muted-text">Immagini, PDF e file generici vengono caricati e scaricati in chiaro per anteprime immediate e massima compatibilità.</p>
+          </div>
+          <div class="field-group">
+            <label>Codice di sicurezza condiviso</label>
+            <div id="e2ee-safety-code" class="safety-code mono-code">—</div>
+          </div>
+          <div class="field-group">
+            <label>Fingerprint locale / contatto</label>
+            <div id="e2ee-fp-local" class="mono-code small-code">—</div>
+            <div id="e2ee-fp-peer" class="mono-code small-code">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Attachment Lightbox -->
+    <div id="modal-lightbox" class="modal-backdrop" hidden>
+      <div class="lightbox-card">
+        <div class="modal-header">
+          <h3 id="lightbox-title">Anteprima</h3>
+          <div class="btn-row">
+            <a id="lightbox-download-link" class="btn-secondary btn-xs" href="#" download>Scarica</a>
+            <button class="icon-btn modal-close" data-close-modal="modal-lightbox" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+          </div>
+        </div>
+        <div id="lightbox-body" class="lightbox-body"></div>
+      </div>
+    </div>
+
+    <!-- Service Worker Update Toast -->
+    <div id="update-toast" class="update-toast" hidden role="status" aria-live="polite">
+      <div class="update-toast-text">
+        <strong>Nuova versione disponibile!</strong>
+        <span>Aggiorna per applicare le novità.</span>
+      </div>
+      <div class="update-toast-actions">
+        <button id="update-now-btn" class="btn-primary btn-xs" type="button">Aggiorna ora</button>
+        <button id="update-later-btn" class="icon-btn icon-btn-xs" type="button" aria-label="Più tardi">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- General Discreet Toast -->
+    <div id="app-toast" class="app-toast" hidden role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=0.1.0"></script>
+</body>
+</html>
