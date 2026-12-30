@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-30
+
+### Changed
+- **Logo Hover Sound:** Hovering over the Flux brand mark or wordmark with a mouse plays the synthesized liquid "fluxante" sound (`playFluxSendSound`, 250 ms cooldown, respects audio toggles).
+- **Clearer Invite / Add Contact Action:** Moved the invite/add-contact trigger (`#new-chat-btn`) out of the sidebar header into a full-width Liquid Glass action button directly below the search bar with a `user-plus` icon and explicit label (*Aggiungi contatto — Inserisci o crea codice invito*). Updated the empty-state button to match.
+- **Unified Quick Lock Icon:** Replaced the power-button icon on `#chat-quick-lock-btn` (right chat header) with the same amber padlock icon used on `#quick-lock-btn` (left sidebar header).
+
 ## [0.9.0] - 2026-12-30
 
 ### Added

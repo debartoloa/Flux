@@ -1424,6 +1424,76 @@ a {
   min-width: 0;
 }
 
+.sidebar-invite-btn {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 14px 8px;
+  padding: 9px 12px;
+  min-height: 50px;
+  border-radius: 16px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  transition: transform 0.18s var(--ease-spring), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sidebar-invite-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-primary);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 8px 20px -10px var(--accent-glow);
+}
+
+.sidebar-invite-btn:active {
+  transform: scale(0.985);
+}
+
+.sidebar-invite-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-light);
+  flex-shrink: 0;
+}
+
+.sidebar-invite-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar-invite-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.sidebar-invite-sub {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-invite-arrow {
+  color: var(--accent-light);
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
 .chat-list {
   flex: 1;
   overflow-y: auto;

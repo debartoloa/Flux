@@ -187,6 +187,18 @@ coverSoundBtn.addEventListener('click', () => {
   coverSoundBtn.setAttribute('aria-pressed', String(next));
 });
 
+let lastLogoHoverSoundAt = 0;
+document.querySelectorAll('.brand-mark, .brand-name').forEach((el) => {
+  el.addEventListener('pointerenter', (e) => {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    if (store.settings.soundEnabled === false || store.settings.chatSoundsEnabled === false) return;
+    const now = Date.now();
+    if (now - lastLogoHoverSoundAt < 250) return;
+    lastLogoHoverSoundAt = now;
+    playFluxSendSound();
+  });
+});
+
 // ==================== PIN CHALLENGE ====================
 let pinBuffer = '';
 
