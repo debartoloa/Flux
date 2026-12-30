@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-30
+
+### Fixed
+- **Reliable Web Push Delivery in Background / Locked Screen / Multi-Device:** Tracked live client viewport visibility (`client:state`) in `FluxRealtimeDO` and `server/ws-server.js` so stealth Web Push now dispatches whenever the recipient is not actively focused on that exact conversation (fixing missed pushes when a WebSocket stays open in background, minimized, on another chat, or as a mobile zombie socket).
+- **FCM / APNs / WNS Header Compatibility:** Removed `Topic` and explicit `Content-Length: 0` headers that could cause legacy FCM (`/fcm/send/`) rejections, while keeping Service Worker tag grouping (`tag: 'flux-session-reminder'`), and surfaced per-device HTTP status details on `/api/push/test`.
+- Guarded `message:read` receipts on `document.visibilityState === 'visible' && document.hasFocus()` so messages received while the tab/screen is hidden are not prematurely marked read.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

@@ -1,7 +1,8 @@
 /**
  * Zero-dependency Web Push (RFC 8030) + VAPID (RFC 8292) sender for Cloudflare Workers.
  * Uses payload-less ("tickle") pushes so ZERO sender, conversation, or message data
- * ever touches Apple/Google/Mozilla push servers.
+ * ever touches Apple/Google/Mozilla/Microsoft push servers.
+ * Compatible with FCM (/fcm/send & /wp), Apple APNs, Windows WNS, and Mozilla Autopush.
  */
 
 function toBase64Url(input) {
@@ -63,7 +64,7 @@ async function buildVapidAuthHeader(endpointUrl, env) {
  */
 export async function sendStealthPushToUser(env, userId) {
   if (!isVapidConfigured(env)) {
-    return { sent: 0, pruned: 0, failed: 0, configured: false };
+    return { sent: 0, pruned: 0, failed: 0, configured: false, details: [] };
   }
 
   const res = await env.DB.prepare(
@@ -71,12 +72,13 @@ export async function sendStealthPushToUser(env, userId) {
   ).bind(userId).all();
   const subs = res.results || [];
   if (subs.length === 0) {
-    return { sent: 0, pruned: 0, failed: 0, configured: true };
+    return { sent: 0, pruned: 0, failed: 0, configured: true, details: [] };
   }
 
   let sent = 0;
   let pruned = 0;
   let failed = 0;
+  const details = [];
   const now = Date.now();
 
   await Promise.allSettled(subs.map(async (sub) => {
@@ -87,26 +89,35 @@ export async function sendStealthPushToUser(env, userId) {
         headers: {
           Authorization: authHeader,
           TTL: '86400',
-          Urgency: 'high',
-          Topic: 'flux-session',
-          'Content-Length': '0'
+          Urgency: 'high'
         }
       });
 
       if (pushRes.status === 404 || pushRes.status === 410) {
         await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
         pruned += 1;
+        details.push({ status: pushRes.status, ok: false, pruned: true });
       } else if (pushRes.ok) {
         await env.DB.prepare('UPDATE push_subscriptions SET last_pushed_at = ? WHERE id = ?')
           .bind(now, sub.id).run();
         sent += 1;
+        details.push({ status: pushRes.status, ok: true });
       } else {
+        const errText = (await pushRes.text().catch(() => '')).slice(0, 160);
         failed += 1;
+        details.push({ status: pushRes.status, ok: false, error: errText });
+        console.error(JSON.stringify({
+          event: 'push_delivery_failed',
+          status: pushRes.status,
+          origin: new URL(sub.endpoint).origin,
+          error: errText
+        }));
       }
-    } catch {
+    } catch (err) {
       failed += 1;
+      details.push({ status: 0, ok: false, error: err?.message || 'network_error' });
     }
   }));
 
-  return { sent, pruned, failed, configured: true };
+  return { sent, pruned, failed, configured: true, details };
 }

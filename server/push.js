@@ -103,6 +103,7 @@ export function createPushService(db, vapidPromise) {
     let sent = 0;
     let pruned = 0;
     let failed = 0;
+    const details = [];
     const now = Date.now();
 
     await Promise.allSettled(subs.map(async (sub) => {
@@ -113,26 +114,29 @@ export function createPushService(db, vapidPromise) {
           headers: {
             Authorization: authHeader,
             TTL: '86400',
-            Urgency: 'high',
-            Topic: 'flux-session',
-            'Content-Length': '0'
+            Urgency: 'high'
           }
         });
         if (pushRes.status === 404 || pushRes.status === 410) {
           db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(sub.id);
           pruned += 1;
+          details.push({ status: pushRes.status, ok: false, pruned: true });
         } else if (pushRes.ok) {
           db.prepare('UPDATE push_subscriptions SET last_pushed_at = ? WHERE id = ?').run(now, sub.id);
           sent += 1;
+          details.push({ status: pushRes.status, ok: true });
         } else {
+          const errText = (await pushRes.text().catch(() => '')).slice(0, 160);
           failed += 1;
+          details.push({ status: pushRes.status, ok: false, error: errText });
         }
-      } catch {
+      } catch (err) {
         failed += 1;
+        details.push({ status: 0, ok: false, error: err?.message || 'network_error' });
       }
     }));
 
-    return { sent, pruned, failed, configured: true };
+    return { sent, pruned, failed, configured: true, details };
   }
 
   return {

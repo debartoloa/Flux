@@ -128,11 +128,24 @@ function resetInactivityTimer() {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' && store.settings.lockOnBackground) {
-    if (getAppState() !== APP_STATES.COVER_POMODORO) {
+  if (document.visibilityState !== 'visible') {
+    sendClientViewportState();
+    if (store.settings.lockOnBackground && getAppState() !== APP_STATES.COVER_POMODORO) {
       lockToCover('background');
     }
+  } else {
+    sendClientViewportState();
+    markActiveConversationReadIfVisible();
   }
+});
+
+window.addEventListener('focus', () => {
+  sendClientViewportState();
+  markActiveConversationReadIfVisible();
+});
+
+window.addEventListener('blur', () => {
+  sendClientViewportState();
 });
 
 window.addEventListener('keydown', (e) => {
@@ -365,8 +378,42 @@ function rerenderActiveChat(scrollToBottom = false) {
   renderMessages(conv, { onOpenLightbox: openLightbox, scrollToBottom });
 }
 
+function sendClientViewportState() {
+  if (!realtime.isOpen()) return;
+  const visible =
+    getAppState() === APP_STATES.CHAT_ACTIVE &&
+    document.visibilityState === 'visible' &&
+    document.hasFocus();
+  realtime.send({
+    type: 'client:state',
+    visible,
+    activeConvId: visible ? store.activeConversationId : null
+  });
+}
+
+function markActiveConversationReadIfVisible() {
+  if (
+    getAppState() === APP_STATES.CHAT_ACTIVE &&
+    store.activeConversationId &&
+    document.visibilityState === 'visible' &&
+    document.hasFocus() &&
+    realtime.isOpen()
+  ) {
+    const conv = getConversationById(store.activeConversationId);
+    if (conv && conv.unreadCount > 0) {
+      conv.unreadCount = 0;
+      rerenderSidebar();
+    }
+    realtime.send({ type: 'message:read', conversationId: store.activeConversationId });
+  }
+}
+
 async function handleRealtimeEvent(evt) {
   switch (evt.type) {
+    case 'auth:ok': {
+      sendClientViewportState();
+      break;
+    }
     case 'presence:snapshot': {
       store.onlineUsers = new Set(evt.onlineUserIds || []);
       rerenderSidebar();
@@ -407,13 +454,18 @@ async function handleRealtimeEvent(evt) {
       await upsertMessage(msg);
       const isMine = store.user && msg.senderId === store.user.id;
       if (!isMine) {
-        if (store.activeConversationId === msg.conversationId && getAppState() === APP_STATES.CHAT_ACTIVE) {
+        const isViewingNow =
+          store.activeConversationId === msg.conversationId &&
+          getAppState() === APP_STATES.CHAT_ACTIVE &&
+          document.visibilityState === 'visible' &&
+          document.hasFocus();
+        if (isViewingNow) {
           realtime.send({ type: 'message:read', conversationId: msg.conversationId });
         } else {
           const conv = getConversationById(msg.conversationId);
           if (conv) conv.unreadCount = (conv.unreadCount || 0) + 1;
           rerenderSidebar();
-          if (store.settings.discreetNotifications) {
+          if (store.settings.discreetNotifications && document.visibilityState === 'visible') {
             if (store.settings.soundEnabled) playBellChime();
             sendDiscreetNotification();
           }
@@ -684,6 +736,7 @@ async function openConversation(conversationId) {
     }
     store.messagesByConv.set(conversationId, msgs);
     renderMessages(conv, { onOpenLightbox: openLightbox, scrollToBottom: true });
+    sendClientViewportState();
     realtime.send({ type: 'message:read', conversationId });
   } catch (err) {
     showChatError(err.message || 'Impossibile caricare la cronologia messaggi.');
@@ -845,6 +898,7 @@ document.getElementById('chat-search-input').addEventListener('input', rerenderS
 document.getElementById('mobile-back-btn').addEventListener('click', () => {
   stopTypingNow();
   store.activeConversationId = null;
+  sendClientViewportState();
   chatShell.classList.remove('has-active-chat');
   rerenderSidebar();
 });
@@ -1605,15 +1659,19 @@ document.getElementById('push-test-btn').addEventListener('click', async () => {
   const btn = document.getElementById('push-test-btn');
   btn.disabled = true;
   btn.textContent = 'Invio...';
+  setPushDiagnosticError('');
   try {
     const res = await apiRequest('/api/push/test', { method: 'POST' });
     if (res.sent > 0) {
-      showToast('Notifica stealth inviata!');
+      showToast(`Notifica stealth inviata (${res.sent} ${res.sent === 1 ? 'dispositivo' : 'dispositivi'})!`);
+    } else if (res.failed > 0) {
+      const detail = (res.details || []).find((d) => !d.ok);
+      setPushDiagnosticError(`Invio push rifiutato dal servizio del browser (HTTP ${detail?.status || 'errore'}${detail?.error ? `: ${detail.error}` : ''}). Prova a disattivare e riattivare il toggle.`);
     } else {
-      showToast('Nessun dispositivo raggiungibile: riattiva il toggle.');
+      setPushDiagnosticError('Nessun dispositivo attivo registrato: disattiva e riattiva il toggle notifiche.');
     }
   } catch (err) {
-    showToast(err.message || 'Invio test fallito.');
+    setPushDiagnosticError(err.message || 'Invio test fallito.');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Invia notifica di test';

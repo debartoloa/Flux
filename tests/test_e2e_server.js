@@ -288,9 +288,9 @@ try {
   // 1. Health check
   const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.6.0');
+  assert.equal(health.version, '0.6.1');
   assert.equal(health.pushEnabled, true);
-  console.log('  [PASS] GET /api/health (v0.6.0, pushEnabled=true)');
+  console.log('  [PASS] GET /api/health (v0.6.1, pushEnabled=true)');
 
   // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();
@@ -586,7 +586,7 @@ try {
   const okPush = receivedPushes.find((p) => p.url === '/ok');
   assert.ok(okPush);
   assert.equal(okPush.body, ''); // ZERO payload: no sender/text/conversation ever leaks!
-  assert.equal(okPush.headers.topic, 'flux-session');
+  assert.equal(okPush.headers.ttl, '86400');
   assert.ok(okPush.headers.authorization.startsWith('vapid t='));
   assert.ok(okPush.headers.authorization.includes(`, k=${vapidRes.publicKey}`));
 

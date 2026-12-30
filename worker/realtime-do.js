@@ -98,6 +98,27 @@ export class FluxRealtimeDO extends DurableObject {
     return false;
   }
 
+  /**
+   * Returns true only when the user currently has a visible, recently active
+   * WebSocket viewing this exact conversation. Otherwise background push must fire.
+   */
+  isActivelyViewingConversation(userId, conversationId) {
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment();
+      if (
+        meta &&
+        meta.userId === userId &&
+        meta.visible === true &&
+        meta.activeConvId === conversationId &&
+        now - (meta.lastSeen || meta.connectedAt || 0) < 35000
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   sendJson(ws, payload) {
     try {
       ws.send(JSON.stringify(payload));
@@ -258,9 +279,11 @@ export class FluxRealtimeDO extends DurableObject {
         status: 'delivered',
         deliveredAt: now
       });
-    } else {
-      // Recipient has no active WebSocket (app closed, backgrounded, or locked on Pomodoro cover):
-      // trigger payload-less stealth Web Push in background without blocking message ACK.
+    }
+
+    // Dispatch stealth Web Push whenever recipient is NOT actively viewing this exact chat
+    // (covers closed app, locked screen, background tab, Pomodoro cover, other chat, or zombie socket).
+    if (!this.isActivelyViewingConversation(recipientId, conversationId)) {
       this.ctx.waitUntil(sendStealthPushToUser(this.env, recipientId));
     }
 
@@ -341,7 +364,13 @@ export class FluxRealtimeDO extends DurableObject {
       }
 
       const wasOnline = this.isUserOnline(user.id);
-      ws.serializeAttachment({ userId: user.id, connectedAt: Date.now() });
+      ws.serializeAttachment({
+        userId: user.id,
+        connectedAt: Date.now(),
+        lastSeen: Date.now(),
+        visible: false,
+        activeConvId: null
+      });
 
       this.sendJson(ws, {
         type: 'auth:ok',
@@ -366,7 +395,16 @@ export class FluxRealtimeDO extends DurableObject {
 
     switch (data.type) {
       case 'ping':
+        ws.serializeAttachment({ ...meta, lastSeen: Date.now() });
         this.sendJson(ws, { type: 'pong', ts: Date.now() });
+        break;
+      case 'client:state':
+        ws.serializeAttachment({
+          ...meta,
+          lastSeen: Date.now(),
+          visible: Boolean(data.visible),
+          activeConvId: data.activeConvId ? String(data.activeConvId) : null
+        });
         break;
       case 'message:send':
         await this.handleMessageSend(ws, meta.userId, data);

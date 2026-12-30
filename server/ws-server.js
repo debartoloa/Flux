@@ -67,6 +67,18 @@ export function createRealtimeHub(db, pushService = null) {
     return Boolean(set && set.size > 0);
   }
 
+  function isActivelyViewingConversation(userId, conversationId) {
+    const set = clientsByUser.get(userId);
+    if (!set) return false;
+    const now = Date.now();
+    for (const c of set) {
+      if (c.visible === true && c.activeConvId === conversationId && now - c.lastActivity < 35000) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function getOnlineUserIdsForPeers(peerIds) {
     const out = [];
     for (const id of peerIds) {
@@ -274,7 +286,9 @@ export function createRealtimeHub(db, pushService = null) {
         status: 'delivered',
         deliveredAt
       });
-    } else if (pushService) {
+    }
+
+    if (pushService && !isActivelyViewingConversation(recipientId, conversationId)) {
       pushService.sendStealthPushToUser(recipientId).catch(() => {});
     }
 
@@ -397,6 +411,10 @@ export function createRealtimeHub(db, pushService = null) {
     switch (data.type) {
       case 'ping':
         sendJson(client.socket, { type: 'pong', ts: Date.now() });
+        break;
+      case 'client:state':
+        client.visible = Boolean(data.visible);
+        client.activeConvId = data.activeConvId ? String(data.activeConvId) : null;
         break;
       case 'message:send':
         handleMessageSend(client, data);

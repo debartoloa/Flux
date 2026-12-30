@@ -7,7 +7,7 @@ PORT="${PORT:-3000}"
 URL="http://localhost:${PORT}"
 
 echo "=============================================="
-echo "  Flux v0.6.0 - Local Server"
+echo "  Flux v0.6.1 - Local Server"
 echo "=============================================="
 
 if ! command -v node >/dev/null 2>&1; then
