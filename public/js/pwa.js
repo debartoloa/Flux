@@ -41,14 +41,47 @@ export function getPushSupportInfo() {
   return { supported: true, ios, standalone };
 }
 
+async function ensureServiceWorkerReady(timeoutMs = 7000) {
+  if (!('serviceWorker' in navigator)) {
+    throw new Error('Service Worker non supportato da questo browser.');
+  }
+  let reg = await navigator.serviceWorker.getRegistration('./');
+  if (!reg) {
+    reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
+  }
+  const readyPromise = navigator.serviceWorker.ready;
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error('Service Worker non pronto (timeout). Ricarica la pagina e riprova.')), timeoutMs)
+  );
+  return Promise.race([readyPromise, timeoutPromise]);
+}
+
 export async function getCurrentPushSubscription() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await ensureServiceWorkerReady(4000);
     return await reg.pushManager.getSubscription();
   } catch {
     return null;
   }
+}
+
+export function diagnosePermissionState() {
+  if (!('Notification' in window)) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED',
+      message: 'Questo browser non supporta le notifiche Web.'
+    };
+  }
+  if (Notification.permission === 'denied') {
+    return {
+      ok: false,
+      code: 'DENIED',
+      message: 'Permesso notifiche bloccato dal browser (oppure sei in Incognito). Clicca il lucchetto/impostazioni accanto all\'indirizzo → Notifiche → Consenti, poi ricarica e riprova.'
+    };
+  }
+  return { ok: true, code: Notification.permission.toUpperCase(), message: '' };
 }
 
 export async function subscribeDevicePush(apiRequest) {
@@ -57,31 +90,60 @@ export async function subscribeDevicePush(apiRequest) {
     throw new Error(support.reason);
   }
 
-  if (Notification.permission === 'denied') {
-    throw new Error('Permesso notifiche bloccato nelle impostazioni del browser/dispositivo.');
+  const permCheck = diagnosePermissionState();
+  if (!permCheck.ok) {
+    throw new Error(permCheck.message);
   }
+
   if (Notification.permission === 'default') {
     const perm = await Notification.requestPermission();
+    if (perm === 'denied') {
+      throw new Error('Hai negato le notifiche (o sei in Incognito). Consenti le notifiche dalle impostazioni del sito (icona accanto all\'URL) e riprova.');
+    }
     if (perm !== 'granted') {
-      throw new Error('Permesso notifiche non concesso.');
+      throw new Error('Richiesta di permesso chiusa o nascosta dal browser. Controlla l\'icona della campanella nella barra indirizzi per consentire le notifiche, poi riprova.');
     }
   }
 
   const keyRes = await apiRequest('/api/push/vapid-public-key');
   if (!keyRes?.configured || !keyRes?.publicKey) {
-    throw new Error('Server Web Push non configurato (VAPID mancante).');
+    throw new Error('Server Web Push non configurato (chiave VAPID mancante sul server).');
   }
 
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await ensureServiceWorkerReady(7000);
+  const appServerKey = urlBase64ToUint8Array(keyRes.publicKey);
   let sub = await reg.pushManager.getSubscription();
+
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey)
-    });
+    try {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey
+      });
+    } catch (subErr) {
+      // Auto-recover if a stale subscription with a different VAPID key exists
+      if (subErr?.name === 'InvalidStateError') {
+        const stale = await reg.pushManager.getSubscription();
+        if (stale) await stale.unsubscribe().catch(() => {});
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey
+        });
+      } else if (subErr?.name === 'AbortError' || /push service/i.test(subErr?.message || '')) {
+        throw new Error('Servizio Push del browser non raggiungibile. Su Brave attiva "Usa i servizi Google per la messaggistica push" in Impostazioni → Privacy; altrimenti verifica firewall/VPN o modalità Incognito.');
+      } else if (subErr?.name === 'NotAllowedError') {
+        throw new Error('Il browser ha bloccato la registrazione Push. Verifica che le notifiche siano consentite per questo sito e riprova.');
+      } else {
+        throw new Error(`Errore registrazione Push (${subErr?.name || 'Error'}): ${subErr?.message || 'impossibile completare.'}`);
+      }
+    }
   }
 
   const json = sub.toJSON();
+  if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) {
+    throw new Error('Subscription Push incompleta restituita dal browser.');
+  }
+
   const res = await apiRequest('/api/push/subscribe', {
     method: 'POST',
     body: {

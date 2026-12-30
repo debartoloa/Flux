@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-30
+
+### Fixed
+- Added explicit loading state, automatic `InvalidStateError` stale-subscription recovery, Service Worker registration timeout, and persistent diagnostic error box with Retry button for Web Push setup in Settings (instead of transient toast + silent toggle revert).
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

@@ -24,7 +24,7 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.4.2';
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_ACTIVE_INVITES = 10;
 const INLINE_PREVIEW_MIMES = new Set([

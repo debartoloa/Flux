@@ -288,9 +288,9 @@ try {
   // 1. Health check
   const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.4.1');
+  assert.equal(health.version, '0.4.2');
   assert.equal(health.pushEnabled, true);
-  console.log('  [PASS] GET /api/health (v0.4.1, pushEnabled=true)');
+  console.log('  [PASS] GET /api/health (v0.4.2, pushEnabled=true)');
 
   // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();

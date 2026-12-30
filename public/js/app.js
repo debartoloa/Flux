@@ -20,6 +20,7 @@ import {
 } from './crypto.js';
 import { createWakeLockManager, initPomodoroController, playBellChime } from './pomodoro.js';
 import {
+  diagnosePermissionState,
   getCurrentPushSubscription,
   getPushSupportInfo,
   initPwa,
@@ -1268,20 +1269,45 @@ function syncSettingsUi() {
   refreshPushSettingsUi();
 }
 
-async function refreshPushSettingsUi() {
+let lastPushError = '';
+
+function setPushDiagnosticError(msg) {
+  lastPushError = msg || '';
+  const box = document.getElementById('push-error-box');
+  const retryBtn = document.getElementById('push-retry-btn');
+  if (!box) return;
+  if (lastPushError) {
+    box.textContent = lastPushError;
+    box.hidden = false;
+    if (retryBtn) retryBtn.hidden = false;
+  } else {
+    box.hidden = true;
+    if (retryBtn) retryBtn.hidden = true;
+  }
+}
+
+async function refreshPushSettingsUi({ preserveError = false } = {}) {
   const statusEl = document.getElementById('push-status-label');
   const toggleEl = document.getElementById('setting-discreet-notif');
   const testBtn = document.getElementById('push-test-btn');
   const revokeAllBtn = document.getElementById('push-revoke-all-btn');
   if (!statusEl) return;
 
+  if (!preserveError) setPushDiagnosticError('');
+
   const support = getPushSupportInfo();
   if (!support.supported) {
-    statusEl.textContent = support.reason;
+    statusEl.textContent = 'Web Push non disponibile in questo contesto.';
+    setPushDiagnosticError(support.reason);
     toggleEl.checked = false;
     testBtn.hidden = true;
     revokeAllBtn.hidden = true;
     return;
+  }
+
+  const permDiag = diagnosePermissionState();
+  if (!permDiag.ok && !preserveError) {
+    setPushDiagnosticError(permDiag.message);
   }
 
   try {
@@ -1293,20 +1319,27 @@ async function refreshPushSettingsUi() {
     toggleEl.checked = isSubscribed;
     saveSettings({ discreetNotifications: isSubscribed });
 
+    const permLabel = ('Notification' in window)
+      ? ({ granted: 'Concesso', denied: 'Bloccato', default: 'Da richiedere' }[Notification.permission] || Notification.permission)
+      : 'Non supportato';
+
     const count = Number(serverStatus?.deviceCount || 0);
     if (!serverStatus?.configured) {
-      statusEl.textContent = 'Web Push VAPID non configurato sul server.';
+      statusEl.textContent = `Permesso: ${permLabel} · Server VAPID non configurato.`;
+      setPushDiagnosticError('Le chiavi VAPID non risultano configurate sul server.');
     } else if (isSubscribed) {
-      statusEl.textContent = `Attive su questo dispositivo · ${count} ${count === 1 ? 'dispositivo collegato' : 'dispositivi collegati'} (suono gestito dal sistema a schermo bloccato).`;
+      setPushDiagnosticError('');
+      statusEl.textContent = `Attive su questo dispositivo · ${count} ${count === 1 ? 'dispositivo collegato' : 'dispositivi collegati'} (suono di sistema a schermo bloccato).`;
     } else {
       statusEl.textContent = count > 0
-        ? `Disattive su questo dispositivo · ${count} altri dispositivi collegati.`
-        : 'Disattive. Attiva per ricevere promemoria neutri del timer anche a app chiusa.';
+        ? `Disattive su questo dispositivo (Permesso: ${permLabel}) · ${count} altri dispositivi collegati.`
+        : `Disattive (Permesso browser: ${permLabel}). Attiva per promemoria neutri anche a app chiusa.`;
     }
     testBtn.hidden = !isSubscribed;
     revokeAllBtn.hidden = count === 0;
-  } catch {
-    statusEl.textContent = 'Impossibile verificare lo stato Web Push.';
+  } catch (err) {
+    statusEl.textContent = 'Errore controllo stato Web Push.';
+    if (!preserveError) setPushDiagnosticError(err?.message || 'Impossibile verificare lo stato Web Push.');
   }
 }
 
@@ -1344,10 +1377,15 @@ document.getElementById('setting-inactivity-min').addEventListener('change', (e)
 settingWakeToggle.addEventListener('change', (e) => {
   applyWakeLockSetting(e.target.checked);
 });
-document.getElementById('setting-discreet-notif').addEventListener('change', async (e) => {
-  const toggle = e.target;
-  const want = toggle.checked;
+async function handlePushToggle(want) {
+  const toggle = document.getElementById('setting-discreet-notif');
+  const statusEl = document.getElementById('push-status-label');
   toggle.disabled = true;
+  setPushDiagnosticError('');
+  if (statusEl) {
+    statusEl.textContent = want ? 'Attivazione notifiche Web Push in corso...' : 'Disattivazione notifiche in corso...';
+  }
+  let hadError = false;
   try {
     if (want) {
       await subscribeDevicePush(apiRequest);
@@ -1359,13 +1397,23 @@ document.getElementById('setting-discreet-notif').addEventListener('change', asy
       showToast('Notifiche disattivate su questo dispositivo.');
     }
   } catch (err) {
+    hadError = true;
     toggle.checked = !want;
     saveSettings({ discreetNotifications: toggle.checked });
-    showToast(err.message || 'Errore configurazione Web Push.', 3800);
+    setPushDiagnosticError(err.message || 'Errore configurazione Web Push.');
   } finally {
     toggle.disabled = false;
-    await refreshPushSettingsUi();
+    await refreshPushSettingsUi({ preserveError: hadError });
   }
+}
+
+document.getElementById('setting-discreet-notif').addEventListener('change', (e) => {
+  handlePushToggle(e.target.checked);
+});
+
+document.getElementById('push-retry-btn').addEventListener('click', () => {
+  document.getElementById('setting-discreet-notif').checked = true;
+  handlePushToggle(true);
 });
 
 document.getElementById('push-test-btn').addEventListener('click', async () => {
