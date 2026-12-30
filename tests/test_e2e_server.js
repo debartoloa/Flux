@@ -288,9 +288,9 @@ try {
   // 1. Health check
   const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.4.3');
+  assert.equal(health.version, '0.5.0');
   assert.equal(health.pushEnabled, true);
-  console.log('  [PASS] GET /api/health (v0.4.3, pushEnabled=true)');
+  console.log('  [PASS] GET /api/health (v0.5.0, pushEnabled=true)');
 
   // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();
@@ -604,6 +604,30 @@ try {
   }).then((r) => r.json());
   assert.equal(unsub.deviceCount, 0);
   console.log('  [PASS] Stealth Web Push VAPID headers, zero-payload privacy, 410 pruning & revoke verified');
+
+  // 11. Profile Avatar upload, SVG XSS rejection, realtime propagation & removal
+  const tinyJpegDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const badSvgRes = await fetch(`${baseUrl}/api/me`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceReg.token}` },
+    body: JSON.stringify({ avatarUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })
+  });
+  assert.equal(badSvgRes.status, 400);
+
+  const goodAvatarRes = await fetch(`${baseUrl}/api/me`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceReg.token}` },
+    body: JSON.stringify({ avatarUrl: tinyJpegDataUrl })
+  }).then((r) => r.json());
+  assert.equal(goodAvatarRes.user.avatarUrl, tinyJpegDataUrl);
+
+  const removedAvatarRes = await fetch(`${baseUrl}/api/me`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aliceReg.token}` },
+    body: JSON.stringify({ avatarUrl: null })
+  }).then((r) => r.json());
+  assert.equal(removedAvatarRes.user.avatarUrl, null);
+  console.log('  [PASS] Profile avatar JPEG upload, SVG rejection (400), and removal verified');
 
   wsAlice.close();
   wsCharlie.close();

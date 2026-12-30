@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-30
+
+### Added
+- **Interactive Profile Photo & Swipe Cropper (`public/js/avatar-editor.js`):** Users can upload, crop, reposition with 1-finger swipe / mouse drag, zoom with 2-finger pinch / mouse wheel / slider, rotate 90°, preview contacts' profile photos in Lightbox, or remove their photo at any time.
+- **Database & Realtime Profile Sync (`worker/migration_v0.5.0.sql`):** Added `users.avatar_url` storing optimized `256×256` JPEG data URLs (validated server-side, SVG rejected), with realtime `profile:updated` notifications scoped strictly to connected contacts.
+
 ## [0.4.3] - 2026-12-30
 
 ### Added

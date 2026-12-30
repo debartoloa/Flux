@@ -96,12 +96,22 @@ export function bindScrollableHoverFix() {
   });
 }
 
+export function applyAvatarToElement(el, user) {
+  if (!el) return;
+  const label = user?.displayName || user?.username || '?';
+  el.style.background = user?.avatarColor || '#3b82f6';
+  if (user?.avatarUrl) {
+    el.innerHTML = `<img class="avatar-img" src="${escapeHtml(user.avatarUrl)}" alt="${escapeHtml(label)}">`;
+  } else {
+    el.textContent = getInitials(label);
+  }
+}
+
 export function renderMeHeader() {
   const meAvatar = document.getElementById('me-avatar');
   const meName = document.getElementById('me-displayname');
   if (!store.user) return;
-  meAvatar.textContent = getInitials(store.user.displayName || store.user.username);
-  meAvatar.style.background = store.user.avatarColor || '#3b82f6';
+  applyAvatarToElement(meAvatar, store.user);
   meName.textContent = store.user.displayName || store.user.username;
 }
 
@@ -158,10 +168,14 @@ export function renderChatList({ filterText = '', onSelectConversation }) {
     const timeText = lastMsg ? formatTime(lastMsg.createdAt) : '';
     const unread = conv.unreadCount || 0;
 
+    const avatarContent = peer.avatarUrl
+      ? `<img class="avatar-img" src="${escapeHtml(peer.avatarUrl)}" alt="${escapeHtml(peer.displayName || peer.username)}">`
+      : escapeHtml(getInitials(peer.displayName || peer.username));
+
     return `
       <button type="button" class="chat-list-item ${isSelected ? 'is-selected' : ''}" data-conv-id="${escapeHtml(conv.id)}">
         <div class="avatar-wrap">
-          <div class="avatar" style="background:${escapeHtml(peer.avatarColor || '#3b82f6')}">${escapeHtml(getInitials(peer.displayName || peer.username))}</div>
+          <div class="avatar" style="background:${escapeHtml(peer.avatarColor || '#3b82f6')}">${avatarContent}</div>
           <span class="presence-dot ${online ? 'is-online' : ''}"></span>
         </div>
         <div class="chat-item-body">
@@ -189,8 +203,7 @@ export function renderActiveHeader(conv) {
   const name = document.getElementById('peer-name');
   const presence = document.getElementById('peer-presence');
 
-  avatar.textContent = getInitials(peer.displayName || peer.username);
-  avatar.style.background = peer.avatarColor || '#3b82f6';
+  applyAvatarToElement(avatar, peer);
   name.textContent = peer.displayName || peer.username;
 
   const isTyping = Boolean(store.typingByConv.get(conv.id));

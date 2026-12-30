@@ -42,6 +42,19 @@ export function isValidVaultObject(vault) {
   );
 }
 
+export function validateAvatarDataUrl(value) {
+  if (value === null || value === '') return { ok: true, value: null };
+  if (typeof value !== 'string') return { ok: false, error: 'Formato foto profilo non valido.' };
+  const trimmed = value.trim();
+  if (trimmed.length > 140000) {
+    return { ok: false, error: 'Foto profilo troppo grande (max 100 KB dopo il ritaglio).' };
+  }
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return { ok: false, error: 'Formato immagine non supportato (usa JPEG, PNG o WebP).' };
+  }
+  return { ok: true, value: trimmed };
+}
+
 export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVault = false } = {}) {
   if (!row) return null;
   let publicKeyJwk = null;
@@ -65,6 +78,7 @@ export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVau
     username: row.username,
     displayName: row.display_name,
     avatarColor: row.avatar_color,
+    avatarUrl: row.avatar_url || null,
     statusText: row.status_text || 'Available',
     publicKeyJwk,
     keyFingerprint: row.key_fingerprint || null,

@@ -123,6 +123,15 @@ export function createRealtimeHub(db, pushService = null) {
     }
   }
 
+  function notifyProfileUpdated(userId, publicUser) {
+    const related = getRelatedPeerIds(db, userId);
+    if (related.size === 0) return;
+    const msg = { type: 'profile:updated', user: publicUser };
+    for (const peerId of related) {
+      emitToUser(peerId, msg);
+    }
+  }
+
   function markPendingDeliveredForUser(userId) {
     const now = Date.now();
     const pending = db.prepare(`
@@ -563,6 +572,7 @@ export function createRealtimeHub(db, pushService = null) {
     isUserOnline,
     getOnlineUserIdsForPeers,
     notifyContactAdded,
+    notifyProfileUpdated,
     clientsByUser,
     shutdown
   };

@@ -18,13 +18,14 @@ import {
   isValidVaultObject,
   MESSAGE_SELECT_SQL,
   normalizeInviteCode,
-  sanitizeFilename
+  sanitizeFilename,
+  validateAvatarDataUrl
 } from './format.js';
 import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.4.3';
+const APP_VERSION = '0.5.0';
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
@@ -252,11 +253,25 @@ export default {
             ? body.avatarColor
             : user.avatar_color;
 
+          let avatarUrl = user.avatar_url || null;
+          if (body.avatarUrl !== undefined) {
+            const check = validateAvatarDataUrl(body.avatarUrl);
+            if (!check.ok) return jsonResponse(400, { error: check.error });
+            avatarUrl = check.value;
+          }
+
           await env.DB.prepare(
-            'UPDATE users SET display_name = ?, status_text = ?, avatar_color = ? WHERE id = ?'
-          ).bind(displayName, statusText, avatarColor, user.id).run();
+            'UPDATE users SET display_name = ?, status_text = ?, avatar_color = ?, avatar_url = ? WHERE id = ?'
+          ).bind(displayName, statusText, avatarColor, avatarUrl, user.id).run();
 
           const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+          const publicPeerProfile = formatPublicUser(updated, new Set([user.id]));
+          try {
+            const stub = env.REALTIME.getByName('flux-global-hub');
+            await stub.notifyProfileUpdated(user.id, publicPeerProfile);
+          } catch {
+            // Non-blocking profile broadcast
+          }
           return jsonResponse(200, {
             user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
           });

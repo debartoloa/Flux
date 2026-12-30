@@ -1,4 +1,4 @@
-# Flux (`v0.4.3`)
+# Flux (`v0.5.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes in Settings.
 
@@ -20,7 +20,7 @@ The entire project runs with **zero external npm dependencies** and **zero front
   - Instant lock back to the Pomodoro screen via the Quick Lock button, `Ctrl+Shift+L`, background `visibilitychange`, or configurable inactivity timeout.
 - **1:1 Private Messaging:**
   - Multi-conversation sidebar with search, last message preview, timestamps, unread badges, and quick switching.
-  - User profile management (display name, avatar color, status text).
+  - User profile management (display name, status text, avatar color, and custom **profile photo** with interactive swipe/pinch-to-zoom/rotate cropper and realtime sync to contacts).
 - **Realtime Presence & Activity:**
   - Live `online`, `offline`, and `last seen` via WebSocket heartbeat (20s ping/45s sweep) and clean disconnect.
   - Realtime `typing...` indicator in both header and message stream.

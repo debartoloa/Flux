@@ -23,6 +23,7 @@ export function initDatabase(dbPath) {
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       avatar_color TEXT NOT NULL,
+      avatar_url TEXT,
       status_text TEXT DEFAULT 'Available',
       public_key_jwk TEXT,
       key_fingerprint TEXT,
@@ -138,6 +139,9 @@ export function initDatabase(dbPath) {
   if (!cols.includes('encrypted_key_vault')) {
     db.exec('ALTER TABLE users ADD COLUMN encrypted_key_vault TEXT;');
   }
+  if (!cols.includes('avatar_url')) {
+    db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT;');
+  }
   db.exec(`
     INSERT OR IGNORE INTO contacts (user_a_id, user_b_id, created_at)
     SELECT user_a_id, user_b_id, created_at FROM conversations;
@@ -169,6 +173,7 @@ export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVau
     username: row.username,
     displayName: row.display_name,
     avatarColor: row.avatar_color,
+    avatarUrl: row.avatar_url || null,
     statusText: row.status_text || 'Available',
     publicKeyJwk,
     keyFingerprint: row.key_fingerprint || null,

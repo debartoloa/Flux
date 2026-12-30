@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   avatar_color TEXT NOT NULL,
+  avatar_url TEXT,
   status_text TEXT DEFAULT 'Available',
   public_key_jwk TEXT,
   key_fingerprint TEXT,

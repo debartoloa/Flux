@@ -34,7 +34,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.4.3';
+const APP_VERSION = '0.5.0';
 const MAX_ACTIVE_INVITES = 10;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -82,6 +82,19 @@ function isValidVaultObject(vault) {
     typeof vault.ciphertext === 'string' &&
     vault.ciphertext.length > 16
   );
+}
+
+function validateAvatarDataUrl(value) {
+  if (value === null || value === '') return { ok: true, value: null };
+  if (typeof value !== 'string') return { ok: false, error: 'Formato foto profilo non valido.' };
+  const trimmed = value.trim();
+  if (trimmed.length > 140000) {
+    return { ok: false, error: 'Foto profilo troppo grande (max 100 KB dopo il ritaglio).' };
+  }
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return { ok: false, error: 'Formato immagine non supportato (usa JPEG, PNG o WebP).' };
+  }
+  return { ok: true, value: trimmed };
 }
 
 function sendJson(res, status, data) {
@@ -342,11 +355,22 @@ export function createFluxServer(options = {}) {
             ? body.avatarColor
             : user.avatar_color;
 
+          let avatarUrl = user.avatar_url || null;
+          if (body.avatarUrl !== undefined) {
+            const check = validateAvatarDataUrl(body.avatarUrl);
+            if (!check.ok) {
+              sendJson(res, 400, { error: check.error });
+              return;
+            }
+            avatarUrl = check.value;
+          }
+
           db.prepare(
-            'UPDATE users SET display_name = ?, status_text = ?, avatar_color = ? WHERE id = ?'
-          ).run(displayName, statusText, avatarColor, user.id);
+            'UPDATE users SET display_name = ?, status_text = ?, avatar_color = ?, avatar_url = ? WHERE id = ?'
+          ).run(displayName, statusText, avatarColor, avatarUrl, user.id);
 
           const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+          hub.notifyProfileUpdated(user.id, formatPublicUser(updated, new Set([user.id])));
           sendJson(res, 200, {
             user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
           });

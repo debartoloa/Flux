@@ -1,4 +1,5 @@
 import { apiRequest, uploadAttachment } from './api.js';
+import { createAvatarEditor } from './avatar-editor.js';
 import { APP_STATES, APP_VERSION, THEMES } from './config.js';
 import {
   clearActiveIdentity,
@@ -40,6 +41,7 @@ import {
   transitionTo
 } from './state.js';
 import {
+  applyAvatarToElement,
   bindScrollableHoverFix,
   renderActiveHeader,
   renderChatList,
@@ -435,6 +437,22 @@ async function handleRealtimeEvent(evt) {
     case 'contact:added': {
       await loadConversations();
       showToast('Nuovo contatto collegato tramite invito!');
+      break;
+    }
+    case 'profile:updated': {
+      const updatedUser = evt.user;
+      if (!updatedUser?.id) break;
+      let touched = false;
+      for (const conv of store.conversations) {
+        if (conv.peer?.id === updatedUser.id) {
+          conv.peer = { ...conv.peer, ...updatedUser, online: store.onlineUsers.has(updatedUser.id) || Boolean(conv.peer.online) };
+          touched = true;
+        }
+      }
+      if (touched) {
+        rerenderSidebar();
+        if (store.activeConversationId) rerenderActiveChat(false);
+      }
       break;
     }
     case 'error': {
@@ -1243,6 +1261,9 @@ if (coverThemeBtn) {
 
 function syncSettingsUi() {
   renderThemeGrids();
+  applyAvatarToElement(document.getElementById('settings-avatar-preview'), store.user);
+  const removeAvatarBtn = document.getElementById('avatar-remove-btn');
+  if (removeAvatarBtn) removeAvatarBtn.hidden = !store.user?.avatarUrl;
   document.getElementById('settings-displayname').value = store.user?.displayName || '';
   document.getElementById('settings-status').value = store.user?.statusText || '';
   document.getElementById('setting-lock-bg').checked = Boolean(store.settings.lockOnBackground);
@@ -1342,6 +1363,75 @@ async function refreshPushSettingsUi({ preserveError = false } = {}) {
     if (!preserveError) setPushDiagnosticError(err?.message || 'Impossibile verificare lo stato Web Push.');
   }
 }
+
+// ==================== AVATAR PHOTO EDITOR ====================
+const avatarEditor = createAvatarEditor({
+  onSave: async (avatarDataUrl) => {
+    const res = await apiRequest('/api/me', {
+      method: 'PATCH',
+      body: { avatarUrl: avatarDataUrl }
+    });
+    saveSession(store.token, res.user);
+    renderMeHeader();
+    syncSettingsUi();
+    showToast('Foto profilo aggiornata!');
+  }
+});
+
+const avatarFileInput = document.getElementById('avatar-file-input');
+function triggerAvatarPicker() {
+  if (avatarFileInput) avatarFileInput.click();
+}
+
+document.getElementById('avatar-choose-btn')?.addEventListener('click', triggerAvatarPicker);
+document.getElementById('settings-avatar-preview')?.addEventListener('click', triggerAvatarPicker);
+
+avatarFileInput?.addEventListener('change', () => {
+  const file = avatarFileInput.files?.[0];
+  avatarFileInput.value = '';
+  if (!file) return;
+  try {
+    avatarEditor.openWithFile(file);
+  } catch (err) {
+    showToast(err.message || 'Seleziona un file immagine valido.');
+  }
+});
+
+document.getElementById('avatar-remove-btn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('avatar-remove-btn');
+  btn.disabled = true;
+  try {
+    const res = await apiRequest('/api/me', {
+      method: 'PATCH',
+      body: { avatarUrl: null }
+    });
+    saveSession(store.token, res.user);
+    renderMeHeader();
+    syncSettingsUi();
+    showToast('Foto profilo rimossa.');
+  } catch (err) {
+    showToast(err.message || 'Errore rimozione foto profilo.');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('me-avatar')?.addEventListener('click', () => {
+  syncSettingsUi();
+  document.getElementById('settings-profile-msg').hidden = true;
+  openModal('modal-settings');
+});
+
+document.getElementById('peer-avatar')?.addEventListener('click', () => {
+  const conv = getConversationById(store.activeConversationId);
+  if (!conv?.peer?.avatarUrl) return;
+  openLightbox({
+    type: 'image',
+    url: conv.peer.avatarUrl,
+    downloadUrl: conv.peer.avatarUrl,
+    name: `${conv.peer.displayName || conv.peer.username}.jpg`
+  });
+});
 
 document.getElementById('open-settings-btn').addEventListener('click', () => {
   syncSettingsUi();

@@ -72,6 +72,24 @@ export class FluxRealtimeDO extends DurableObject {
     }
   }
 
+  /**
+   * RPC method: notify connected contacts when a user updates their profile (name/status/avatar).
+   */
+  async notifyProfileUpdated(userId, publicUser) {
+    const relatedPeers = await getRelatedPeerIds(this.env.DB, userId);
+    if (relatedPeers.size === 0) return;
+    const msg = {
+      type: 'profile:updated',
+      user: publicUser
+    };
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment();
+      if (meta && meta.userId && relatedPeers.has(meta.userId)) {
+        this.sendJson(ws, msg);
+      }
+    }
+  }
+
   isUserOnline(userId) {
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();
