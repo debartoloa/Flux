@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { getUserByToken } from './auth.js';
-import { formatMessage, isConversationMember, MESSAGE_SELECT_SQL } from './format.js';
+import { formatMessage, getRelatedPeerIds, isConversationMember, MESSAGE_SELECT_SQL } from './format.js';
 
 /**
  * Durable Object handling realtime WebSocket connections via the
- * WebSocket Hibernation API (presence, typing, encrypted message relay,
- * delivery & read receipts).
+ * WebSocket Hibernation API.
+ * Presence snapshots and updates are strictly scoped to connected contacts only.
  */
 export class FluxRealtimeDO extends DurableObject {
   constructor(ctx, env) {
@@ -27,15 +27,48 @@ export class FluxRealtimeDO extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  getOnlineUserIds() {
-    const ids = new Set();
+  /**
+   * RPC method: returns only the subset of peerIds that are currently online.
+   */
+  getOnlinePeers(peerIds = []) {
+    const allowed = new Set(peerIds);
+    const online = new Set();
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();
-      if (meta && meta.userId) {
-        ids.add(meta.userId);
+      if (meta && meta.userId && allowed.has(meta.userId)) {
+        online.add(meta.userId);
       }
     }
-    return Array.from(ids);
+    return Array.from(online);
+  }
+
+  /**
+   * RPC method: notify both users when an invite is redeemed so their chat lists
+   * and mutual online presence update immediately.
+   */
+  notifyContactAdded(creatorId, redeemerId, conversationId) {
+    const now = Date.now();
+    this.emitToUser(creatorId, {
+      type: 'contact:added',
+      conversationId,
+      peerUserId: redeemerId
+    });
+    if (this.isUserOnline(redeemerId)) {
+      this.emitToUser(creatorId, {
+        type: 'presence:update',
+        userId: redeemerId,
+        online: true,
+        lastSeenAt: now
+      });
+    }
+    if (this.isUserOnline(creatorId)) {
+      this.emitToUser(redeemerId, {
+        type: 'presence:update',
+        userId: creatorId,
+        online: true,
+        lastSeenAt: now
+      });
+    }
   }
 
   isUserOnline(userId) {
@@ -67,7 +100,9 @@ export class FluxRealtimeDO extends DurableObject {
     return delivered;
   }
 
-  broadcastPresence(userId, online, lastSeenAt = null) {
+  async broadcastPresenceToContacts(userId, online, lastSeenAt = null) {
+    const relatedPeers = await getRelatedPeerIds(this.env.DB, userId);
+    if (relatedPeers.size === 0) return;
     const msg = {
       type: 'presence:update',
       userId,
@@ -76,7 +111,7 @@ export class FluxRealtimeDO extends DurableObject {
     };
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();
-      if (meta && meta.userId) {
+      if (meta && meta.userId && relatedPeers.has(meta.userId)) {
         this.sendJson(ws, msg);
       }
     }
@@ -291,13 +326,16 @@ export class FluxRealtimeDO extends DurableObject {
         serverTime: Date.now()
       });
 
+      // Only expose online status of users with a valid contact/conversation relationship
+      const relatedPeers = await getRelatedPeerIds(this.env.DB, user.id);
+      const scopedOnline = this.getOnlinePeers(Array.from(relatedPeers));
       this.sendJson(ws, {
         type: 'presence:snapshot',
-        onlineUserIds: this.getOnlineUserIds()
+        onlineUserIds: scopedOnline
       });
 
       if (!wasOnline) {
-        this.broadcastPresence(user.id, true, Date.now());
+        await this.broadcastPresenceToContacts(user.id, true, Date.now());
       }
       await this.markPendingDeliveredForUser(user.id);
       return;
@@ -333,7 +371,7 @@ export class FluxRealtimeDO extends DurableObject {
     if (!this.isUserOnline(userId)) {
       const now = Date.now();
       await this.env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(now, userId).run();
-      this.broadcastPresence(userId, false, now);
+      await this.broadcastPresenceToContacts(userId, false, now);
     }
   }
 

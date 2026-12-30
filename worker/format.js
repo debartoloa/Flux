@@ -11,7 +11,38 @@ export const MESSAGE_SELECT_SQL = `
   LEFT JOIN attachments a ON a.id = m.attachment_id
 `;
 
-export function formatPublicUser(row, onlineSet = new Set()) {
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateInviteCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  let raw = '';
+  for (let i = 0; i < 12; i++) {
+    raw += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return `FLUX-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+export function normalizeInviteCode(input) {
+  const cleaned = String(input || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/^FLUX/, '');
+  return cleaned;
+}
+
+export function isValidVaultObject(vault) {
+  return Boolean(
+    vault &&
+    typeof vault === 'object' &&
+    vault.version === 1 &&
+    typeof vault.salt === 'string' &&
+    typeof vault.iv === 'string' &&
+    typeof vault.ciphertext === 'string' &&
+    vault.ciphertext.length > 16
+  );
+}
+
+export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVault = false } = {}) {
   if (!row) return null;
   let publicKeyJwk = null;
   if (row.public_key_jwk) {
@@ -21,7 +52,15 @@ export function formatPublicUser(row, onlineSet = new Set()) {
       publicKeyJwk = null;
     }
   }
-  return {
+  let encryptedKeyVault = null;
+  if (includePrivateVault && row.encrypted_key_vault) {
+    try {
+      encryptedKeyVault = JSON.parse(row.encrypted_key_vault);
+    } catch {
+      encryptedKeyVault = null;
+    }
+  }
+  const base = {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
@@ -33,6 +72,11 @@ export function formatPublicUser(row, onlineSet = new Set()) {
     lastSeenAt: row.last_seen_at || null,
     createdAt: row.created_at
   };
+  if (includePrivateVault) {
+    base.hasKeyVault = Boolean(row.encrypted_key_vault);
+    base.encryptedKeyVault = encryptedKeyVault;
+  }
+  return base;
 }
 
 export function formatAttachment(row) {
@@ -77,6 +121,27 @@ export async function isConversationMember(db, conversationId, userId) {
   if (!row) return null;
   if (row.user_a_id !== userId && row.user_b_id !== userId) return null;
   return row;
+}
+
+export async function areContacts(db, userIdA, userIdB) {
+  const [a, b] = [userIdA, userIdB].sort();
+  const row = await db.prepare(
+    'SELECT 1 AS ok FROM contacts WHERE user_a_id = ? AND user_b_id = ?'
+  ).bind(a, b).first();
+  return Boolean(row);
+}
+
+export async function getRelatedPeerIds(db, userId) {
+  const res = await db.prepare(`
+    SELECT CASE WHEN user_a_id = ? THEN user_b_id ELSE user_a_id END AS peer_id
+    FROM contacts
+    WHERE user_a_id = ? OR user_b_id = ?
+    UNION
+    SELECT CASE WHEN user_a_id = ? THEN user_b_id ELSE user_a_id END AS peer_id
+    FROM conversations
+    WHERE user_a_id = ? OR user_b_id = ?
+  `).bind(userId, userId, userId, userId, userId, userId).all();
+  return new Set((res.results || []).map((r) => r.peer_id));
 }
 
 export function sanitizeFilename(rawName) {

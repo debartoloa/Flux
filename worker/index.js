@@ -5,20 +5,27 @@ import {
   getUserByToken,
   hashPassword,
   pickAvatarColor,
+  sha256Hex,
   verifyPassword
 } from './auth.js';
 import {
+  areContacts,
   formatMessage,
   formatPublicUser,
+  generateInviteCode,
+  getRelatedPeerIds,
   isConversationMember,
+  isValidVaultObject,
   MESSAGE_SELECT_SQL,
+  normalizeInviteCode,
   sanitizeFilename
 } from './format.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_ACTIVE_INVITES = 10;
 const INLINE_PREVIEW_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'
 ]);
@@ -43,12 +50,12 @@ async function readJson(request) {
   }
 }
 
-async function getOnlineSet(env) {
+async function getScopedOnlineSet(env, peerIds) {
+  if (!peerIds || peerIds.length === 0) return new Set();
   try {
     const stub = env.REALTIME.getByName('flux-global-hub');
-    // Fetch internal presence not needed separately; fallback empty set if not queried
-    void stub;
-    return new Set();
+    const onlineIds = await stub.getOnlinePeers(peerIds);
+    return new Set(onlineIds || []);
   } catch {
     return new Set();
   }
@@ -106,6 +113,9 @@ export default {
         const password = String(body.password || '');
         const publicKeyJwk = body.publicKeyJwk ? JSON.stringify(body.publicKeyJwk) : null;
         const keyFingerprint = body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null;
+        const encryptedKeyVault = isValidVaultObject(body.encryptedKeyVault)
+          ? JSON.stringify(body.encryptedKeyVault)
+          : null;
 
         if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
           return jsonResponse(400, { error: 'Username must be 3-32 characters (letters, numbers, _, ., -).' });
@@ -128,11 +138,11 @@ export default {
           INSERT INTO users (
             id, username, display_name, password_hash, password_salt,
             avatar_color, status_text, public_key_jwk, key_fingerprint,
-            last_seen_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?)
+            encrypted_key_vault, last_seen_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, ?)
         `).bind(
           id, username, displayName || username, hash, salt,
-          avatarColor, publicKeyJwk, keyFingerprint, now, now
+          avatarColor, publicKeyJwk, keyFingerprint, encryptedKeyVault, now, now
         ).run();
 
         const session = await createSession(env.DB, id);
@@ -140,11 +150,11 @@ export default {
         return jsonResponse(201, {
           token: session.token,
           expiresAt: session.expiresAt,
-          user: formatPublicUser(userRow, new Set([id]))
+          user: formatPublicUser(userRow, new Set([id]), { includePrivateVault: true })
         });
       }
 
-      // Auth: Login
+      // Auth: Login (never overwrites existing public key!)
       if (method === 'POST' && pathname === '/api/auth/login') {
         const body = await readJson(request);
         if (!body) return jsonResponse(400, { error: 'Invalid JSON payload.' });
@@ -157,13 +167,19 @@ export default {
           return jsonResponse(401, { error: 'Invalid username or password.' });
         }
 
+        // Only initialize public key if account had none yet
         if (body.publicKeyJwk && !userRow.public_key_jwk) {
-          await env.DB.prepare('UPDATE users SET public_key_jwk = ?, key_fingerprint = ? WHERE id = ?')
-            .bind(
-              JSON.stringify(body.publicKeyJwk),
-              body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null,
-              userRow.id
-            ).run();
+          const vaultStr = isValidVaultObject(body.encryptedKeyVault)
+            ? JSON.stringify(body.encryptedKeyVault)
+            : null;
+          await env.DB.prepare(
+            'UPDATE users SET public_key_jwk = ?, key_fingerprint = ?, encrypted_key_vault = COALESCE(encrypted_key_vault, ?) WHERE id = ?'
+          ).bind(
+            JSON.stringify(body.publicKeyJwk),
+            body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null,
+            vaultStr,
+            userRow.id
+          ).run();
         }
 
         const session = await createSession(env.DB, userRow.id);
@@ -171,7 +187,7 @@ export default {
         return jsonResponse(200, {
           token: session.token,
           expiresAt: session.expiresAt,
-          user: formatPublicUser(refreshed, await getOnlineSet(env))
+          user: formatPublicUser(refreshed, new Set([userRow.id]), { includePrivateVault: true })
         });
       }
 
@@ -190,12 +206,14 @@ export default {
           return jsonResponse(401, { error: 'Authentication required or session expired.' });
         }
 
-        const onlineSet = await getOnlineSet(env);
-
+        // GET /api/me
         if (method === 'GET' && pathname === '/api/me') {
-          return jsonResponse(200, { user: formatPublicUser(user, onlineSet) });
+          return jsonResponse(200, {
+            user: formatPublicUser(user, new Set([user.id]), { includePrivateVault: true })
+          });
         }
 
+        // PATCH /api/me
         if (method === 'PATCH' && pathname === '/api/me') {
           const body = await readJson(request);
           if (!body) return jsonResponse(400, { error: 'Invalid JSON payload.' });
@@ -215,40 +233,254 @@ export default {
           ).bind(displayName, statusText, avatarColor, user.id).run();
 
           const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
-          return jsonResponse(200, { user: formatPublicUser(updated, onlineSet) });
+          return jsonResponse(200, {
+            user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
+          });
         }
 
+        // PUT /api/me/public-key (protected against accidental overwrite)
         if (method === 'PUT' && pathname === '/api/me/public-key') {
           const body = await readJson(request);
           if (!body?.publicKeyJwk || typeof body.publicKeyJwk !== 'object') {
             return jsonResponse(400, { error: 'Valid publicKeyJwk object is required.' });
           }
           const fp = body.keyFingerprint ? String(body.keyFingerprint).slice(0, 128) : null;
+          if (user.public_key_jwk && user.key_fingerprint && fp !== user.key_fingerprint && !body.force) {
+            return jsonResponse(409, {
+              error: 'A public key already exists for this account. Unlock your Key Vault instead of overwriting it.'
+            });
+          }
+          const vaultStr = isValidVaultObject(body.encryptedKeyVault)
+            ? JSON.stringify(body.encryptedKeyVault)
+            : user.encrypted_key_vault;
           await env.DB.prepare(
-            'UPDATE users SET public_key_jwk = ?, key_fingerprint = ? WHERE id = ?'
-          ).bind(JSON.stringify(body.publicKeyJwk), fp, user.id).run();
+            'UPDATE users SET public_key_jwk = ?, key_fingerprint = ?, encrypted_key_vault = ? WHERE id = ?'
+          ).bind(JSON.stringify(body.publicKeyJwk), fp, vaultStr, user.id).run();
           const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
-          return jsonResponse(200, { user: formatPublicUser(updated, onlineSet) });
-        }
-
-        if (method === 'GET' && pathname === '/api/users') {
-          const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-          const res = q
-            ? await env.DB.prepare(`
-                SELECT * FROM users
-                WHERE id != ? AND (LOWER(username) LIKE ? OR LOWER(display_name) LIKE ?)
-                ORDER BY display_name ASC LIMIT 40
-              `).bind(user.id, `%${q}%`, `%${q}%`).all()
-            : await env.DB.prepare(`
-                SELECT * FROM users
-                WHERE id != ?
-                ORDER BY display_name ASC LIMIT 40
-              `).bind(user.id).all();
           return jsonResponse(200, {
-            users: (res.results || []).map((r) => formatPublicUser(r, onlineSet))
+            user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
           });
         }
 
+        // PUT /api/me/key-vault (upload or re-encrypt multi-device key vault)
+        if (method === 'PUT' && pathname === '/api/me/key-vault') {
+          const body = await readJson(request);
+          if (!isValidVaultObject(body?.encryptedKeyVault)) {
+            return jsonResponse(400, { error: 'Valid encryptedKeyVault payload is required.' });
+          }
+
+          const vault = body.encryptedKeyVault;
+          const forceRotate = Boolean(body.forceRotate);
+          const nextPubJwk = body.publicKeyJwk && typeof body.publicKeyJwk === 'object'
+            ? JSON.stringify(body.publicKeyJwk)
+            : user.public_key_jwk;
+          const nextFp = body.keyFingerprint
+            ? String(body.keyFingerprint).slice(0, 128)
+            : (vault.fingerprint ? String(vault.fingerprint).slice(0, 128) : user.key_fingerprint);
+
+          if (user.key_fingerprint && nextFp && user.key_fingerprint !== nextFp && !forceRotate) {
+            return jsonResponse(409, {
+              error: 'Vault fingerprint does not match the account public key. Pass forceRotate to replace keys.'
+            });
+          }
+
+          await env.DB.prepare(
+            'UPDATE users SET encrypted_key_vault = ?, public_key_jwk = ?, key_fingerprint = ? WHERE id = ?'
+          ).bind(JSON.stringify(vault), nextPubJwk, nextFp, user.id).run();
+
+          const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+          return jsonResponse(200, {
+            user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
+          });
+        }
+
+        // GET /api/contacts (strictly scoped to connected contacts only; NO public user list)
+        if (method === 'GET' && pathname === '/api/contacts') {
+          const peerIds = Array.from(await getRelatedPeerIds(env.DB, user.id));
+          if (peerIds.length === 0) {
+            return jsonResponse(200, { contacts: [] });
+          }
+          const onlineSet = await getScopedOnlineSet(env, peerIds);
+          const placeholders = peerIds.map(() => '?').join(',');
+          const res = await env.DB.prepare(`
+            SELECT * FROM users WHERE id IN (${placeholders}) ORDER BY display_name ASC
+          `).bind(...peerIds).all();
+          return jsonResponse(200, {
+            contacts: (res.results || []).map((r) => formatPublicUser(r, onlineSet))
+          });
+        }
+
+        // GET /api/invites (list own invites)
+        if (method === 'GET' && pathname === '/api/invites') {
+          const now = Date.now();
+          const res = await env.DB.prepare(`
+            SELECT id, label, expires_at, used_at, revoked_at, created_at
+            FROM invites
+            WHERE creator_id = ?
+            ORDER BY created_at DESC
+            LIMIT 20
+          `).bind(user.id).all();
+
+          const invites = (res.results || []).map((r) => {
+            let status = 'active';
+            if (r.revoked_at) status = 'revoked';
+            else if (r.used_at) status = 'used';
+            else if (r.expires_at <= now) status = 'expired';
+            return {
+              id: r.id,
+              label: r.label || '',
+              status,
+              expiresAt: r.expires_at,
+              usedAt: r.used_at || null,
+              revokedAt: r.revoked_at || null,
+              createdAt: r.created_at
+            };
+          });
+          return jsonResponse(200, { invites });
+        }
+
+        // POST /api/invites (generate single-use invite code)
+        if (method === 'POST' && pathname === '/api/invites') {
+          const body = await readJson(request) || {};
+          const now = Date.now();
+          const activeRow = await env.DB.prepare(`
+            SELECT COUNT(*) AS cnt FROM invites
+            WHERE creator_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+          `).bind(user.id, now).first();
+
+          if (Number(activeRow?.cnt || 0) >= MAX_ACTIVE_INVITES) {
+            return jsonResponse(429, {
+              error: `Hai raggiunto il limite di ${MAX_ACTIVE_INVITES} inviti attivi. Revoca un invito esistente prima di crearne uno nuovo.`
+            });
+          }
+
+          const ttlHours = Math.min(Math.max(Number(body.ttlHours || 24), 1), 168);
+          const label = String(body.label || '').trim().slice(0, 48);
+          const code = generateInviteCode();
+          const normalized = normalizeInviteCode(code);
+          const codeHash = await sha256Hex(`flux-invite:${normalized}`);
+          const id = crypto.randomUUID();
+          const expiresAt = now + ttlHours * 60 * 60 * 1000;
+
+          await env.DB.prepare(`
+            INSERT INTO invites (id, code_hash, creator_id, label, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `).bind(id, codeHash, user.id, label, expiresAt, now).run();
+
+          return jsonResponse(201, {
+            invite: {
+              id,
+              code,
+              label,
+              status: 'active',
+              expiresAt,
+              createdAt: now
+            }
+          });
+        }
+
+        // DELETE /api/invites/:id (revoke own invite)
+        const invDelMatch = pathname.match(/^\/api\/invites\/([^/]+)$/);
+        if (method === 'DELETE' && invDelMatch) {
+          const inviteId = decodeURIComponent(invDelMatch[1]);
+          const now = Date.now();
+          const res = await env.DB.prepare(`
+            UPDATE invites SET revoked_at = ?
+            WHERE id = ? AND creator_id = ? AND used_at IS NULL AND revoked_at IS NULL
+          `).bind(now, inviteId, user.id).run();
+
+          if (!res.meta?.changes) {
+            return jsonResponse(404, { error: 'Invito non trovato o già utilizzato/revocato.' });
+          }
+          return jsonResponse(200, { ok: true });
+        }
+
+        // POST /api/invites/redeem (redeem invite code -> create contact + 1:1 conversation)
+        if (method === 'POST' && pathname === '/api/invites/redeem') {
+          const body = await readJson(request);
+          const normalized = normalizeInviteCode(body?.code);
+          if (normalized.length < 8) {
+            return jsonResponse(400, { error: 'Formato codice invito non valido.' });
+          }
+
+          const codeHash = await sha256Hex(`flux-invite:${normalized}`);
+          const invite = await env.DB.prepare(
+            'SELECT * FROM invites WHERE code_hash = ?'
+          ).bind(codeHash).first();
+
+          const now = Date.now();
+          if (!invite || invite.revoked_at || invite.used_at || invite.expires_at <= now) {
+            return jsonResponse(404, { error: 'Codice invito non valido, già utilizzato o scaduto.' });
+          }
+
+          if (invite.creator_id === user.id) {
+            return jsonResponse(400, { error: 'Non puoi riscattare un codice invito generato da te.' });
+          }
+
+          // Atomic single-use claim
+          const claim = await env.DB.prepare(`
+            UPDATE invites SET used_by = ?, used_at = ?
+            WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+          `).bind(user.id, now, invite.id, now).run();
+
+          if (!claim.meta?.changes) {
+            return jsonResponse(409, { error: 'Questo codice invito è già stato utilizzato.' });
+          }
+
+          const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(invite.creator_id).first();
+          if (!peerRow) {
+            return jsonResponse(404, { error: 'Account creatore non più disponibile.' });
+          }
+
+          const [userA, userB] = [user.id, peerRow.id].sort();
+          await env.DB.prepare(
+            'INSERT OR IGNORE INTO contacts (user_a_id, user_b_id, created_at) VALUES (?, ?, ?)'
+          ).bind(userA, userB, now).run();
+
+          let conv = await env.DB.prepare(
+            'SELECT * FROM conversations WHERE user_a_id = ? AND user_b_id = ?'
+          ).bind(userA, userB).first();
+
+          if (!conv) {
+            const convId = crypto.randomUUID();
+            await env.DB.prepare(
+              'INSERT INTO conversations (id, user_a_id, user_b_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+            ).bind(convId, userA, userB, now, now).run();
+            conv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(convId).first();
+          }
+
+          // Notify invite creator in realtime
+          try {
+            const stub = env.REALTIME.getByName('flux-global-hub');
+            await stub.notifyContactAdded(peerRow.id, user.id, conv.id);
+          } catch {
+            // Non-blocking notification
+          }
+
+          const onlineSet = await getScopedOnlineSet(env, [peerRow.id]);
+          const lastMsgRow = await env.DB.prepare(`
+            ${MESSAGE_SELECT_SQL}
+            WHERE m.conversation_id = ?
+            ORDER BY m.created_at DESC LIMIT 1
+          `).bind(conv.id).first();
+          const unreadRow = await env.DB.prepare(`
+            SELECT COUNT(*) AS cnt FROM messages
+            WHERE conversation_id = ? AND recipient_id = ? AND status != 'read'
+          `).bind(conv.id, user.id).first();
+
+          return jsonResponse(200, {
+            conversation: {
+              id: conv.id,
+              createdAt: conv.created_at,
+              updatedAt: conv.updated_at,
+              peer: formatPublicUser(peerRow, onlineSet),
+              lastMessage: formatMessage(lastMsgRow),
+              unreadCount: Number(unreadRow?.cnt || 0)
+            }
+          });
+        }
+
+        // GET /api/conversations
         if (method === 'GET' && pathname === '/api/conversations') {
           const convsRes = await env.DB.prepare(`
             SELECT * FROM conversations
@@ -256,8 +488,12 @@ export default {
             ORDER BY updated_at DESC
           `).bind(user.id, user.id).all();
 
+          const convRows = convsRes.results || [];
+          const peerIds = convRows.map((c) => (c.user_a_id === user.id ? c.user_b_id : c.user_a_id));
+          const onlineSet = await getScopedOnlineSet(env, peerIds);
+
           const conversations = [];
-          for (const c of convsRes.results || []) {
+          for (const c of convRows) {
             const peerId = c.user_a_id === user.id ? c.user_b_id : c.user_a_id;
             const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(peerId).first();
             const lastMsgRow = await env.DB.prepare(`
@@ -282,11 +518,15 @@ export default {
           return jsonResponse(200, { conversations });
         }
 
+        // POST /api/conversations (restricted strictly to existing contacts)
         if (method === 'POST' && pathname === '/api/conversations') {
           const body = await readJson(request);
           const peerUserId = String(body?.peerUserId || '').trim();
           if (!peerUserId || peerUserId === user.id) {
             return jsonResponse(400, { error: 'Valid peerUserId is required.' });
+          }
+          if (!(await areContacts(env.DB, user.id, peerUserId))) {
+            return jsonResponse(403, { error: 'Collegamento non autorizzato: riscatta prima un codice invito.' });
           }
           const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(peerUserId).first();
           if (!peerRow) return jsonResponse(404, { error: 'User not found.' });
@@ -305,6 +545,7 @@ export default {
             conv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(convId).first();
           }
 
+          const onlineSet = await getScopedOnlineSet(env, [peerUserId]);
           const lastMsgRow = await env.DB.prepare(`
             ${MESSAGE_SELECT_SQL}
             WHERE m.conversation_id = ?

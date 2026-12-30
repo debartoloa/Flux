@@ -6,7 +6,7 @@ set "PORT=3000"
 set "URL=http://localhost:%PORT%"
 
 echo ==============================================
-echo   Flux v0.2.0 - Local Server
+echo   Flux v0.3.0 - Local Server
 echo ==============================================
 echo.
 

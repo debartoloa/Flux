@@ -1,15 +1,21 @@
 import { apiRequest, uploadAttachment } from './api.js';
 import { APP_STATES, APP_VERSION, THEMES } from './config.js';
 import {
+  clearActiveIdentity,
   clearPinConfig,
   computeSafetyCode,
+  createEncryptedKeyVault,
   decryptTextMessage,
   encryptTextMessage,
   exportKeyBackupJson,
-  getOrCreateIdentityKeyPair,
+  generateIdentityKeyPair,
+  getActiveIdentity,
   getPinConfig,
   importKeyBackupJson,
+  loadLocalIdentity,
+  persistIdentityForUser,
   setPinCode,
+  unlockEncryptedKeyVault,
   verifyPinCode
 } from './crypto.js';
 import { createWakeLockManager, initPomodoroController } from './pomodoro.js';
@@ -270,29 +276,41 @@ document.getElementById('auth-form').addEventListener('submit', async (e) => {
   authSubmitLabel.textContent = 'Connessione...';
 
   try {
-    let keyPayload = {};
-    try {
-      const identity = await getOrCreateIdentityKeyPair();
-      keyPayload = {
-        publicKeyJwk: identity.publicKeyJwk,
-        keyFingerprint: identity.fingerprint
-      };
-    } catch (cryptoErr) {
-      console.warn('Web Crypto warning during auth:', cryptoErr);
+    if (authMode === 'register') {
+      // Generate fresh ECDH P-256 identity and encrypt Key Vault with password client-side
+      const identity = await generateIdentityKeyPair();
+      const encryptedKeyVault = await createEncryptedKeyVault(identity, password, username, true);
+
+      const data = await apiRequest('/api/auth/register', {
+        method: 'POST',
+        body: {
+          username,
+          displayName: displayName || username,
+          password,
+          publicKeyJwk: identity.publicKeyJwk,
+          keyFingerprint: identity.fingerprint,
+          encryptedKeyVault
+        }
+      });
+
+      await persistIdentityForUser(data.user.id, identity);
+      saveSession(data.token, data.user);
+      document.getElementById('auth-password').value = '';
+      transitionTo(APP_STATES.CHAT_ACTIVE, 'auth-success');
+      await bootstrapChatSession();
+    } else {
+      // Login: NEVER overwrite existing server public key; recover from Key Vault seamlessly
+      const data = await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { username, password }
+      });
+
+      saveSession(data.token, data.user);
+      await resolveDeviceIdentity(data.user, password);
+      document.getElementById('auth-password').value = '';
+      transitionTo(APP_STATES.CHAT_ACTIVE, 'auth-success');
+      await bootstrapChatSession();
     }
-
-    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-    const data = await apiRequest(endpoint, {
-      method: 'POST',
-      body: authMode === 'register'
-        ? { username, displayName: displayName || username, password, ...keyPayload }
-        : { username, password, ...keyPayload }
-    });
-
-    saveSession(data.token, data.user);
-    document.getElementById('auth-password').value = '';
-    transitionTo(APP_STATES.CHAT_ACTIVE, 'auth-success');
-    await bootstrapChatSession();
   } catch (err) {
     authErrorEl.textContent = err.message || 'Autenticazione fallita.';
     authErrorEl.hidden = false;
@@ -402,6 +420,11 @@ async function handleRealtimeEvent(evt) {
       }
       break;
     }
+    case 'contact:added': {
+      await loadConversations();
+      showToast('Nuovo contatto collegato tramite invito!');
+      break;
+    }
     case 'error': {
       showChatError(evt.message || 'Errore durante la sincronizzazione.');
       break;
@@ -456,19 +479,112 @@ document.getElementById('chat-error-retry-btn').addEventListener('click', () => 
   bootstrapChatSession();
 });
 
-async function ensureIdentityKeySynced() {
-  try {
-    const identity = await getOrCreateIdentityKeyPair();
-    if (!store.user?.publicKeyJwk || store.user?.keyFingerprint !== identity.fingerprint) {
-      const res = await apiRequest('/api/me/public-key', {
+/**
+ * Ensures the active device holds the user's ECDH P-256 identity key without EVER
+ * blindly overwriting an existing server public key.
+ */
+async function resolveDeviceIdentity(user, loginPassword = null) {
+  if (!user) return { status: 'missing' };
+
+  // 1. Check local IndexedDB (automatically migrates pre-v0.3 legacy single-slot key if matching)
+  const local = await loadLocalIdentity(user.id, user.keyFingerprint || null);
+  if (local) {
+    // If account had no public key at all yet, publish it + vault if password is known
+    if (!user.publicKeyJwk) {
+      const payload = {
+        publicKeyJwk: local.publicKeyJwk,
+        keyFingerprint: local.fingerprint
+      };
+      if (loginPassword) {
+        payload.encryptedKeyVault = await createEncryptedKeyVault(local, loginPassword, user.username, true);
+      }
+      const res = await apiRequest('/api/me/public-key', { method: 'PUT', body: payload });
+      if (res?.user) saveSession(store.token, res.user);
+    } else if (!user.hasKeyVault && loginPassword) {
+      // Seamless migration on original device during login
+      const encryptedKeyVault = await createEncryptedKeyVault(local, loginPassword, user.username, true);
+      const res = await apiRequest('/api/me/key-vault', {
         method: 'PUT',
-        body: { publicKeyJwk: identity.publicKeyJwk, keyFingerprint: identity.fingerprint }
+        body: { encryptedKeyVault }
       });
       if (res?.user) saveSession(store.token, res.user);
     }
-  } catch (err) {
-    console.warn('Key sync skipped:', err.message);
+    return { status: 'ready', identity: local };
   }
+
+  // 2. No local key yet: if server has an encrypted Key Vault, try seamless unlock with login password
+  if (user.encryptedKeyVault) {
+    if (loginPassword) {
+      try {
+        const unlocked = await unlockEncryptedKeyVault(user.encryptedKeyVault, loginPassword, user.username, user.id);
+        return { status: 'ready', identity: unlocked };
+      } catch {
+        // User uses a dedicated Vault passphrase separate from account password
+        return { status: 'needs-vault-passphrase' };
+      }
+    }
+    return { status: 'needs-vault-passphrase' };
+  }
+
+  // 3. Brand-new account with no server public key yet -> generate + upload vault
+  if (!user.publicKeyJwk) {
+    const fresh = await generateIdentityKeyPair();
+    await persistIdentityForUser(user.id, fresh);
+    const body = {
+      publicKeyJwk: fresh.publicKeyJwk,
+      keyFingerprint: fresh.fingerprint
+    };
+    if (loginPassword) {
+      body.encryptedKeyVault = await createEncryptedKeyVault(fresh, loginPassword, user.username, true);
+    }
+    const res = await apiRequest('/api/me/public-key', { method: 'PUT', body });
+    if (res?.user) saveSession(store.token, res.user);
+    return { status: 'ready', identity: fresh };
+  }
+
+  // 4. Legacy account on a new device where original device has not synced a Key Vault yet
+  return { status: 'legacy-missing-vault' };
+}
+
+function updateVaultBanner(keyState) {
+  const banner = document.getElementById('vault-banner');
+  const text = document.getElementById('vault-banner-text');
+  const btn = document.getElementById('vault-banner-btn');
+  if (!banner) return;
+
+  if (keyState === 'needs-vault-passphrase') {
+    text.textContent = 'Chiavi cifrate bloccate su questo dispositivo.';
+    btn.textContent = 'Sblocca Vault';
+    btn.onclick = () => openVaultUnlockModal(false);
+    banner.hidden = false;
+  } else if (keyState === 'legacy-missing-vault') {
+    text.textContent = 'Chiave privata assente: sincronizza dal dispositivo originale.';
+    btn.textContent = 'Recupera';
+    btn.onclick = () => openVaultUnlockModal(true);
+    banner.hidden = false;
+  } else if (store.user && !store.user.hasKeyVault && getActiveIdentity()) {
+    text.textContent = 'Sincronizza il Key Vault per leggere i messaggi anche su altri dispositivi.';
+    btn.textContent = 'Sincronizza ora';
+    btn.onclick = () => openVaultSetupModal();
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+async function redecryptAllLoadedMessages() {
+  store.decryptedCache.clear();
+  for (const conv of store.conversations) {
+    if (conv.lastMessage) {
+      await decryptMessageIfNeeded(conv, conv.lastMessage);
+    }
+    const msgs = store.messagesByConv.get(conv.id) || [];
+    for (const m of msgs) {
+      await decryptMessageIfNeeded(conv, m);
+    }
+  }
+  rerenderSidebar();
+  if (store.activeConversationId) rerenderActiveChat(false);
 }
 
 async function loadConversations() {
@@ -489,13 +605,20 @@ async function bootstrapChatSession() {
     const me = await apiRequest('/api/me');
     saveSession(store.token, me.user);
     renderMeHeader();
-    await ensureIdentityKeySynced();
+    const keyRes = await resolveDeviceIdentity(store.user, null);
+    updateVaultBanner(keyRes.status);
+    if (keyRes.status === 'needs-vault-passphrase') {
+      openVaultUnlockModal(false);
+    } else if (keyRes.status === 'legacy-missing-vault') {
+      openVaultUnlockModal(true);
+    }
     await loadConversations();
     if (store.token && !realtime.isOpen()) {
       realtime.connect(store.token);
     }
   } catch (err) {
     if (err.status === 401) {
+      clearActiveIdentity();
       clearSession();
       transitionTo(APP_STATES.AUTH_GATE, 'token-expired');
       return;
@@ -721,59 +844,291 @@ document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
   });
 });
 
-// New Chat Modal
-async function searchUsers(query = '') {
-  const wrap = document.getElementById('user-search-results');
-  wrap.innerHTML = '<div class="loading-inline"><span class="spinner"></span><span>Ricerca...</span></div>';
+// ==================== INVITE-ONLY NEW CHAT MODAL ====================
+const inviteTabs = Array.from(document.querySelectorAll('[data-invite-tab]'));
+const invitePanelRedeem = document.getElementById('invite-panel-redeem');
+const invitePanelCreate = document.getElementById('invite-panel-create');
+
+function switchInviteTab(tabName) {
+  inviteTabs.forEach((t) => t.classList.toggle('is-active', t.dataset.inviteTab === tabName));
+  invitePanelRedeem.hidden = tabName !== 'redeem';
+  invitePanelCreate.hidden = tabName !== 'create';
+  if (tabName === 'create') loadMyInvites();
+}
+
+inviteTabs.forEach((tab) => {
+  tab.addEventListener('click', () => switchInviteTab(tab.dataset.inviteTab));
+});
+
+function openNewChatModal() {
+  document.getElementById('invite-code-input').value = '';
+  document.getElementById('invite-redeem-error').hidden = true;
+  document.getElementById('invite-create-error').hidden = true;
+  document.getElementById('invite-generated-box').hidden = true;
+  switchInviteTab('redeem');
+  openModal('modal-new-chat');
+}
+
+document.getElementById('new-chat-btn').addEventListener('click', openNewChatModal);
+document.getElementById('empty-new-chat-btn').addEventListener('click', openNewChatModal);
+
+document.getElementById('invite-redeem-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = document.getElementById('invite-redeem-error');
+  const btn = document.getElementById('invite-redeem-btn');
+  const code = document.getElementById('invite-code-input').value.trim();
+  errEl.hidden = true;
+
+  if (!code) {
+    errEl.textContent = 'Inserisci un codice invito valido.';
+    errEl.hidden = false;
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Verifica in corso...';
   try {
-    const data = await apiRequest(`/api/users?q=${encodeURIComponent(query)}`);
-    const users = data.users || [];
-    if (users.length === 0) {
-      wrap.innerHTML = '<div class="loading-inline">Nessun utente trovato.</div>';
+    const res = await apiRequest('/api/invites/redeem', {
+      method: 'POST',
+      body: { code }
+    });
+    closeModal('modal-new-chat');
+    await loadConversations();
+    if (res?.conversation?.id) {
+      await openConversation(res.conversation.id);
+    }
+    showToast('Contatto aggiunto!');
+  } catch (err) {
+    errEl.textContent = err.message || 'Codice invito non valido o scaduto.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Collega e avvia chat';
+  }
+});
+
+async function loadMyInvites() {
+  const listEl = document.getElementById('invite-list');
+  listEl.innerHTML = '<div class="loading-inline"><span class="spinner"></span><span>Caricamento inviti...</span></div>';
+  try {
+    const data = await apiRequest('/api/invites');
+    const invites = data.invites || [];
+    if (invites.length === 0) {
+      listEl.innerHTML = '<div class="loading-inline">Nessun codice invito generato.</div>';
       return;
     }
-    wrap.innerHTML = users.map((u) => `
-      <button type="button" class="user-row" data-user-id="${u.id}">
-        <div>
-          <strong>${u.displayName}</strong>
-          <div class="muted-text">@${u.username}</div>
-        </div>
-        <span class="badge-plain" style="${u.online ? 'color:#6ee7b7;border-color:rgba(16,185,129,.4);background:rgba(16,185,129,.12);' : ''}">
-          ${u.online ? 'online' : 'offline'}
-        </span>
-      </button>
-    `).join('');
+    const statusLabels = { active: 'Attivo', used: 'Usato', expired: 'Scaduto', revoked: 'Revocato' };
+    listEl.innerHTML = invites.map((inv) => {
+      const exp = new Date(inv.expiresAt).toLocaleString('it-IT', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+      return `
+        <div class="invite-row">
+          <div>
+            <strong>${inv.label || 'Invito monouso'}</strong>
+            <div class="muted-text" style="font-size:12px;">Scade: ${exp}</div>
+          </div>
+          <div class="btn-row">
+            <span class="invite-status-pill ${inv.status === 'active' ? 'is-active' : ''}">${statusLabels[inv.status] || inv.status}</span>
+            ${inv.status === 'active' ? `<button type="button" class="btn-secondary btn-xs" data-revoke-invite="${inv.id}">Revoca</button>` : ''}
+          </div>
+        </div>`;
+    }).join('');
 
-    wrap.querySelectorAll('.user-row').forEach((row) => {
-      row.addEventListener('click', async () => {
+    listEl.querySelectorAll('[data-revoke-invite]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
         try {
-          const res = await apiRequest('/api/conversations', {
-            method: 'POST',
-            body: { peerUserId: row.dataset.userId }
-          });
-          closeModal('modal-new-chat');
-          await loadConversations();
-          await openConversation(res.conversation.id);
+          await apiRequest(`/api/invites/${encodeURIComponent(btn.dataset.revokeInvite)}`, { method: 'DELETE' });
+          showToast('Invito revocato.');
+          await loadMyInvites();
         } catch (err) {
-          showToast(err.message || 'Impossibile avviare la chat.');
+          showToast(err.message || 'Impossibile revocare l\'invito.');
+          btn.disabled = false;
         }
       });
     });
   } catch (err) {
-    wrap.innerHTML = `<div class="form-error">${err.message}</div>`;
+    listEl.innerHTML = `<div class="form-error">${err.message}</div>`;
   }
 }
 
-document.getElementById('new-chat-btn').addEventListener('click', () => {
-  openModal('modal-new-chat');
-  searchUsers('');
+document.getElementById('invite-generate-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('invite-generate-btn');
+  const errEl = document.getElementById('invite-create-error');
+  const box = document.getElementById('invite-generated-box');
+  const codeEl = document.getElementById('invite-generated-code');
+  errEl.hidden = true;
+  btn.disabled = true;
+  btn.textContent = 'Generazione...';
+  try {
+    const label = document.getElementById('invite-label-input').value.trim();
+    const ttlHours = Number(document.getElementById('invite-ttl-select').value || 24);
+    const data = await apiRequest('/api/invites', {
+      method: 'POST',
+      body: { label, ttlHours }
+    });
+    codeEl.textContent = data.invite.code;
+    box.hidden = false;
+    document.getElementById('invite-label-input').value = '';
+    await loadMyInvites();
+  } catch (err) {
+    errEl.textContent = err.message || 'Errore generazione codice invito.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Genera codice invito';
+  }
 });
-document.getElementById('empty-new-chat-btn').addEventListener('click', () => {
-  openModal('modal-new-chat');
-  searchUsers('');
+
+document.getElementById('invite-copy-btn').addEventListener('click', async () => {
+  const code = document.getElementById('invite-generated-code').textContent.trim();
+  if (!code || code === '—') return;
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast('Codice invito copiato!');
+  } catch {
+    showToast('Copia manualmente il codice mostrato.');
+  }
 });
-document.getElementById('user-search-input').addEventListener('input', (e) => {
-  searchUsers(e.target.value.trim());
+
+// ==================== KEY VAULT MODALS ====================
+function openVaultUnlockModal(isLegacyMissing = false) {
+  const form = document.getElementById('vault-unlock-form');
+  const legacyBox = document.getElementById('vault-legacy-recovery');
+  const title = document.getElementById('vault-unlock-title');
+  const desc = document.getElementById('vault-unlock-desc');
+  document.getElementById('vault-unlock-error').hidden = true;
+  document.getElementById('vault-unlock-passphrase').value = '';
+
+  if (isLegacyMissing) {
+    title.textContent = 'Chiave privata non sincronizzata';
+    desc.textContent = 'Questo account ha già una chiave pubblica attiva su un altro dispositivo, ma il Key Vault non è ancora stato sincronizzato.';
+    form.hidden = true;
+    legacyBox.hidden = false;
+  } else {
+    title.textContent = 'Sblocca Vault Chiavi';
+    desc.textContent = 'Inserisci la passphrase del tuo Key Vault per decifrare tutti i vecchi messaggi su questo dispositivo.';
+    form.hidden = false;
+    legacyBox.hidden = true;
+  }
+  openModal('modal-vault-unlock');
+}
+
+function openVaultSetupModal() {
+  document.getElementById('vault-setup-passphrase').value = '';
+  document.getElementById('vault-setup-uses-pw').checked = Boolean(store.user?.encryptedKeyVault?.usesAccountPassword);
+  document.getElementById('vault-setup-error').hidden = true;
+  openModal('modal-vault-setup');
+}
+
+document.getElementById('vault-setup-open-btn').addEventListener('click', () => {
+  if (!getActiveIdentity()) {
+    openVaultUnlockModal(!store.user?.hasKeyVault);
+    return;
+  }
+  openVaultSetupModal();
+});
+
+document.getElementById('vault-unlock-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pass = document.getElementById('vault-unlock-passphrase').value;
+  const errEl = document.getElementById('vault-unlock-error');
+  const btn = document.getElementById('vault-unlock-submit');
+  errEl.hidden = true;
+  if (!pass) {
+    errEl.textContent = 'Inserisci la passphrase del Vault.';
+    errEl.hidden = false;
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Decifratura...';
+  try {
+    await unlockEncryptedKeyVault(store.user.encryptedKeyVault, pass, store.user.username, store.user.id);
+    closeModal('modal-vault-unlock');
+    updateVaultBanner('ready');
+    await redecryptAllLoadedMessages();
+    showToast('Key Vault sbloccato! Cronologia decifrata.');
+  } catch (err) {
+    errEl.textContent = err.message || 'Passphrase errata.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sblocca e decifra cronologia';
+  }
+});
+
+document.getElementById('vault-force-rotate-btn').addEventListener('click', async () => {
+  const confirmed = confirm('Attenzione: generando una nuova chiave, tutti i messaggi di testo cifrati in precedenza resteranno illeggibili su tutti i dispositivi. Continuare?');
+  if (!confirmed) return;
+  const pass = prompt('Inserisci una passphrase (min. 6 caratteri) per salvare il nuovo Key Vault multi-device:');
+  if (!pass || pass.length < 6) return;
+  try {
+    const fresh = await generateIdentityKeyPair();
+    const vault = await createEncryptedKeyVault(fresh, pass, store.user.username, false);
+    const res = await apiRequest('/api/me/key-vault', {
+      method: 'PUT',
+      body: {
+        encryptedKeyVault: vault,
+        publicKeyJwk: fresh.publicKeyJwk,
+        keyFingerprint: fresh.fingerprint,
+        forceRotate: true
+      }
+    });
+    await persistIdentityForUser(store.user.id, fresh);
+    if (res?.user) saveSession(store.token, res.user);
+    closeModal('modal-vault-unlock');
+    updateVaultBanner('ready');
+    showToast('Nuove chiavi generate e sincronizzate sul Key Vault.');
+  } catch (err) {
+    showToast(err.message || 'Errore rigenerazione chiavi.');
+  }
+});
+
+document.getElementById('vault-setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pass = document.getElementById('vault-setup-passphrase').value;
+  const usesAccountPw = document.getElementById('vault-setup-uses-pw').checked;
+  const errEl = document.getElementById('vault-setup-error');
+  const btn = document.getElementById('vault-setup-submit');
+  errEl.hidden = true;
+
+  if (!pass || pass.length < 6) {
+    errEl.textContent = 'Inserisci una passphrase di almeno 6 caratteri.';
+    errEl.hidden = false;
+    return;
+  }
+  const identity = getActiveIdentity();
+  if (!identity) {
+    errEl.textContent = 'Nessuna chiave locale attiva su questo dispositivo.';
+    errEl.hidden = false;
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Cifratura e upload...';
+  try {
+    const vault = await createEncryptedKeyVault(identity, pass, store.user.username, usesAccountPw);
+    const res = await apiRequest('/api/me/key-vault', {
+      method: 'PUT',
+      body: {
+        encryptedKeyVault: vault,
+        publicKeyJwk: identity.publicKeyJwk,
+        keyFingerprint: identity.fingerprint
+      }
+    });
+    if (res?.user) saveSession(store.token, res.user);
+    closeModal('modal-vault-setup');
+    updateVaultBanner('ready');
+    syncSettingsUi();
+    showToast('Key Vault cifrato e sincronizzato su tutti i dispositivi!');
+  } catch (err) {
+    errEl.textContent = err.message || 'Errore salvataggio Key Vault.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Cifra e sincronizza Vault';
+  }
 });
 
 // E2EE Info Modal
@@ -880,6 +1235,18 @@ function syncSettingsUi() {
   document.getElementById('setting-wakelock').checked = Boolean(store.settings.wakeLockEnabled);
   document.getElementById('setting-discreet-notif').checked = Boolean(store.settings.discreetNotifications);
   document.getElementById('settings-my-fp').textContent = store.user?.keyFingerprint || '—';
+  const vaultStatusEl = document.getElementById('settings-vault-status');
+  if (vaultStatusEl) {
+    if (!getActiveIdentity()) {
+      vaultStatusEl.textContent = 'Bloccato su questo dispositivo';
+    } else if (store.user?.hasKeyVault) {
+      vaultStatusEl.textContent = store.user?.encryptedKeyVault?.usesAccountPassword
+        ? 'Sincronizzato (password account)'
+        : 'Sincronizzato (passphrase dedicata Zero-Knowledge)';
+    } else {
+      vaultStatusEl.textContent = 'Solo locale — clicca per sincronizzare';
+    }
+  }
 
   const hasPin = Boolean(getPinConfig());
   document.getElementById('pin-status-label').textContent = hasPin ? 'Attivo' : 'Disattivo';
@@ -978,14 +1345,22 @@ document.getElementById('import-keys-input').addEventListener('change', async (e
   if (!passphrase) return;
   try {
     const text = await file.text();
-    const record = await importKeyBackupJson(text, passphrase);
-    const res = await apiRequest('/api/me/public-key', {
+    const record = await importKeyBackupJson(text, passphrase, store.user?.id);
+    const vault = await createEncryptedKeyVault(record, passphrase, store.user?.username || 'user', false);
+    const res = await apiRequest('/api/me/key-vault', {
       method: 'PUT',
-      body: { publicKeyJwk: record.publicKeyJwk, keyFingerprint: record.fingerprint }
+      body: {
+        encryptedKeyVault: vault,
+        publicKeyJwk: record.publicKeyJwk,
+        keyFingerprint: record.fingerprint,
+        forceRotate: record.fingerprint !== store.user?.keyFingerprint
+      }
     });
     if (res?.user) saveSession(store.token, res.user);
+    updateVaultBanner('ready');
+    await redecryptAllLoadedMessages();
     syncSettingsUi();
-    showToast('Chiavi importate con successo.');
+    showToast('Chiavi importate e sincronizzate nel Key Vault!');
   } catch (err) {
     showToast('Impossibile importare il backup: ' + (err.message || 'passphrase errata.'));
   }
@@ -998,6 +1373,7 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
     // proceed with local logout even offline
   }
   realtime.disconnect();
+  clearActiveIdentity();
   clearSession();
   closeAllModals();
   transitionTo(APP_STATES.COVER_POMODORO, 'logout');

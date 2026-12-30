@@ -4,8 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 /**
  * Initialize SQLite database using Node's built-in node:sqlite module.
- * Stores users, hashed session tokens, 1:1 conversations, unencrypted
- * attachment metadata, and encrypted text message envelopes.
+ * Supports automatic schema migration from v0.1/v0.2 to v0.3 (key vault, contacts, invites).
  */
 export function initDatabase(dbPath) {
   const dir = path.dirname(dbPath);
@@ -27,6 +26,7 @@ export function initDatabase(dbPath) {
       status_text TEXT DEFAULT 'Available',
       public_key_jwk TEXT,
       key_fingerprint TEXT,
+      encrypted_key_vault TEXT,
       last_seen_at INTEGER,
       created_at INTEGER NOT NULL
     );
@@ -35,6 +35,25 @@ export function initDatabase(dbPath) {
       token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS contacts (
+      user_a_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_b_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_a_id, user_b_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS invites (
+      id TEXT PRIMARY KEY,
+      code_hash TEXT UNIQUE NOT NULL,
+      creator_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT,
+      expires_at INTEGER NOT NULL,
+      used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      used_at INTEGER,
+      revoked_at INTEGER,
       created_at INTEGER NOT NULL
     );
 
@@ -88,12 +107,31 @@ export function initDatabase(dbPath) {
 
     CREATE INDEX IF NOT EXISTS idx_sessions_user
       ON sessions(user_id);
+
+    CREATE INDEX IF NOT EXISTS idx_contacts_user_a
+      ON contacts(user_a_id);
+
+    CREATE INDEX IF NOT EXISTS idx_contacts_user_b
+      ON contacts(user_b_id);
+
+    CREATE INDEX IF NOT EXISTS idx_invites_creator
+      ON invites(creator_id, created_at DESC);
+  `);
+
+  // Non-destructive upgrade for existing local SQLite databases
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!cols.includes('encrypted_key_vault')) {
+    db.exec('ALTER TABLE users ADD COLUMN encrypted_key_vault TEXT;');
+  }
+  db.exec(`
+    INSERT OR IGNORE INTO contacts (user_a_id, user_b_id, created_at)
+    SELECT user_a_id, user_b_id, created_at FROM conversations;
   `);
 
   return db;
 }
 
-export function formatPublicUser(row, onlineSet = new Set()) {
+export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVault = false } = {}) {
   if (!row) return null;
   let publicKeyJwk = null;
   if (row.public_key_jwk) {
@@ -103,7 +141,15 @@ export function formatPublicUser(row, onlineSet = new Set()) {
       publicKeyJwk = null;
     }
   }
-  return {
+  let encryptedKeyVault = null;
+  if (includePrivateVault && row.encrypted_key_vault) {
+    try {
+      encryptedKeyVault = JSON.parse(row.encrypted_key_vault);
+    } catch {
+      encryptedKeyVault = null;
+    }
+  }
+  const base = {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
@@ -115,6 +161,32 @@ export function formatPublicUser(row, onlineSet = new Set()) {
     lastSeenAt: row.last_seen_at || null,
     createdAt: row.created_at
   };
+  if (includePrivateVault) {
+    base.hasKeyVault = Boolean(row.encrypted_key_vault);
+    base.encryptedKeyVault = encryptedKeyVault;
+  }
+  return base;
+}
+
+export function getRelatedPeerIds(db, userId) {
+  const rows = db.prepare(`
+    SELECT CASE WHEN user_a_id = ? THEN user_b_id ELSE user_a_id END AS peer_id
+    FROM contacts
+    WHERE user_a_id = ? OR user_b_id = ?
+    UNION
+    SELECT CASE WHEN user_a_id = ? THEN user_b_id ELSE user_a_id END AS peer_id
+    FROM conversations
+    WHERE user_a_id = ? OR user_b_id = ?
+  `).all(userId, userId, userId, userId, userId, userId);
+  return new Set(rows.map((r) => r.peer_id));
+}
+
+export function areContacts(db, userIdA, userIdB) {
+  const [a, b] = [userIdA, userIdB].sort();
+  const row = db.prepare(
+    'SELECT 1 AS ok FROM contacts WHERE user_a_id = ? AND user_b_id = ?'
+  ).get(a, b);
+  return Boolean(row);
 }
 
 export function formatAttachment(row) {

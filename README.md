@@ -1,4 +1,4 @@
-# Flux (`v0.2.0`)
+# Flux (`v0.3.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes in Settings.
 
@@ -24,10 +24,15 @@ The entire project runs with **zero external npm dependencies** and **zero front
 - **Realtime Presence & Activity:**
   - Live `online`, `offline`, and `last seen` via WebSocket heartbeat (20s ping/45s sweep) and clean disconnect.
   - Realtime `typing...` indicator in both header and message stream.
-- **Client-Side Encrypted Text (Text Only):**
+- **Client-Side Encrypted Text & Multi-Device Key Vault (Text Only):**
   - Every text message is encrypted on the client with **ECDH P-256** key agreement, **HKDF-SHA-256**, and **AES-GCM-256** (random 12-byte IV + conversation ID as AAD).
   - The server stores **only ciphertext**, IV, algorithm label, and minimal routing metadata.
-  - Private keys live in IndexedDB (`flux_e2ee_v1`) with passphrase-protected JSON export/import backup.
+  - Private keys are isolated per `userId` in IndexedDB (`flux_e2ee_v1`) and synced across devices via a client-side encrypted **Key Vault** (`PBKDF2-SHA-256`, 210,000 iterations + `AES-GCM-256` with AAD). Users can keep seamless account-password unlocking or switch to a dedicated Zero-Knowledge Vault passphrase in Settings.
+  - Server-side `409 Conflict` guard prevents a new device from accidentally overwriting an existing account public key.
+- **Invite-Only Privacy (Zero Public User Directory):**
+  - No global user listing or user search endpoint exists (`GET /api/users` removed).
+  - Connections are established exclusively through cryptographic single-use, expiring, revocable invite codes (`FLUX-XXXX-XXXX-XXXX`, stored hashed via SHA-256).
+  - Profiles, public keys, and realtime online/offline presence (`presence:snapshot`, `presence:update`) are strictly scoped to connected contacts only.
 - **Delivery & Read Receipts:**
   - 1 gray tick: `sent` (persisted on server)
   - 2 gray ticks: `delivered` (pushed to recipient device)
@@ -94,9 +99,12 @@ AGY-FLUX/
 - `POST /api/auth/login` — Authenticate and issue opaque Bearer token.
 - `POST /api/auth/logout` — Revoke current session token.
 - `GET /api/me` / `PATCH /api/me` — Read or update profile (`displayName`, `statusText`, `avatarColor`).
-- `PUT /api/me/public-key` — Publish/update device `publicKeyJwk` and `keyFingerprint`.
-- `GET /api/users?q=` — Search users to open 1:1 chats.
-- `GET /api/conversations` / `POST /api/conversations` — List or get/create 1:1 conversation.
+- `PUT /api/me/public-key` — Publish device `publicKeyJwk` and `keyFingerprint` (`409` guard against accidental overwrite).
+- `PUT /api/me/key-vault` — Save or re-encrypt the client-side Key Vault for multi-device decryption continuity.
+- `GET /api/contacts` — List only connected contacts (no public user directory).
+- `GET /api/invites` / `POST /api/invites` / `DELETE /api/invites/:id` — Manage single-use expiring invite codes.
+- `POST /api/invites/redeem` — Redeem an invite code to connect and open a 1:1 conversation.
+- `GET /api/conversations` / `POST /api/conversations` — List or open 1:1 conversations (restricted to existing contacts).
 - `GET /api/conversations/:id/messages?limit=60&before=<ts>` — Paginated encrypted messages + attachment metadata.
 - `POST /api/attachments` — Raw binary plaintext upload (`X-Conversation-Id`, `X-File-Name`, `Content-Type`).
 - `GET /api/attachments/:id?mode=preview|download` — Authorized file streaming.

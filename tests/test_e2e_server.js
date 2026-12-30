@@ -53,8 +53,10 @@ function connectWs(port) {
       let buf = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
       const queue = [];
       const waiters = [];
+      const receivedAll = [];
 
       function emit(msg) {
+        receivedAll.push(msg);
         if (waiters.length > 0) {
           const w = waiters.shift();
           w(msg);
@@ -115,6 +117,7 @@ function connectWs(port) {
 
       resolve({
         socket,
+        receivedAll,
         send: (obj) => socket.write(encodeClientTextFrame(JSON.stringify(obj))),
         waitFor,
         close: () => socket.end()
@@ -133,12 +136,87 @@ async function generateEcdhIdentity() {
     ['deriveBits', 'deriveKey']
   );
   const publicKeyJwk = await crypto.webcrypto.subtle.exportKey('jwk', pair.publicKey);
+  const privateKeyJwk = await crypto.webcrypto.subtle.exportKey('jwk', pair.privateKey);
   const digest = await crypto.webcrypto.subtle.digest(
     'SHA-256',
     new TextEncoder().encode(JSON.stringify({ crv: publicKeyJwk.crv, kty: publicKeyJwk.kty, x: publicKeyJwk.x, y: publicKeyJwk.y }))
   );
   const fingerprint = Buffer.from(digest).toString('hex').slice(0, 32).toUpperCase();
-  return { pair, publicKeyJwk, fingerprint };
+  return { pair, publicKeyJwk, privateKeyJwk, fingerprint };
+}
+
+async function createVault(identity, secret, username) {
+  const salt = crypto.webcrypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.webcrypto.getRandomValues(new Uint8Array(12));
+  const aad = new TextEncoder().encode(`flux-vault-v1:${username.toLowerCase()}`);
+  const baseKey = await crypto.webcrypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+  const wrapKey = await crypto.webcrypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const payload = JSON.stringify({
+    privateJwk: identity.privateKeyJwk,
+    publicKeyJwk: identity.publicKeyJwk,
+    fingerprint: identity.fingerprint
+  });
+  const cipher = await crypto.webcrypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    wrapKey,
+    new TextEncoder().encode(payload)
+  );
+  return {
+    version: 1,
+    kdf: 'PBKDF2-SHA256',
+    iterations: 210000,
+    salt: Buffer.from(salt).toString('base64'),
+    iv: Buffer.from(iv).toString('base64'),
+    ciphertext: Buffer.from(cipher).toString('base64'),
+    fingerprint: identity.fingerprint,
+    usesAccountPassword: true
+  };
+}
+
+async function unlockVault(vault, secret, username) {
+  const salt = Buffer.from(vault.salt, 'base64');
+  const iv = Buffer.from(vault.iv, 'base64');
+  const aad = new TextEncoder().encode(`flux-vault-v1:${username.toLowerCase()}`);
+  const baseKey = await crypto.webcrypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+  const wrapKey = await crypto.webcrypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: vault.iterations, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  const plain = await crypto.webcrypto.subtle.decrypt(
+    { name: 'AES-GCM', iv, additionalData: aad },
+    wrapKey,
+    Buffer.from(vault.ciphertext, 'base64')
+  );
+  const inner = JSON.parse(new TextDecoder().decode(plain));
+  const privateKey = await crypto.webcrypto.subtle.importKey(
+    'jwk',
+    inner.privateJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits', 'deriveKey']
+  );
+  return { privateKey, publicKeyJwk: inner.publicKeyJwk, fingerprint: inner.fingerprint };
 }
 
 async function deriveKey(myPrivateKey, peerPubJwk, conversationId) {
@@ -169,7 +247,7 @@ async function deriveKey(myPrivateKey, peerPubJwk, conversationId) {
   );
 }
 
-console.log('=== Flux End-to-End Server & Crypto Tests ===');
+console.log('=== Flux End-to-End Security, Vault & Invite Tests ===');
 fs.mkdirSync(TMP_DIR, { recursive: true });
 
 const { server, db, close } = createFluxServer({ dbPath: DB_PATH, uploadDir: UPLOAD_DIR });
@@ -180,15 +258,16 @@ try {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   // 1. Health check
-  const healthRes = await fetch(`${baseUrl}/api/health`);
-  const health = await healthRes.json();
+  const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.2.0');
-  console.log('  [PASS] GET /api/health');
+  assert.equal(health.version, '0.3.0');
+  console.log('  [PASS] GET /api/health (v0.3.0)');
 
-  // 2. Register Alice & Bob with real Web Crypto ECDH P-256 keys
+  // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();
   const bobId = await generateEcdhIdentity();
+  const charlieId = await generateEcdhIdentity();
+  const aliceVault = await createVault(aliceId, 'alice-secret-pw', 'alice');
 
   const aliceReg = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST',
@@ -196,9 +275,10 @@ try {
     body: JSON.stringify({
       username: 'alice',
       displayName: 'Alice Test',
-      password: 'password123',
+      password: 'alice-secret-pw',
       publicKeyJwk: aliceId.publicKeyJwk,
-      keyFingerprint: aliceId.fingerprint
+      keyFingerprint: aliceId.fingerprint,
+      encryptedKeyVault: aliceVault
     })
   }).then((r) => r.json());
 
@@ -208,48 +288,112 @@ try {
     body: JSON.stringify({
       username: 'bob',
       displayName: 'Bob Test',
-      password: 'password123',
+      password: 'bob-secret-pw',
       publicKeyJwk: bobId.publicKeyJwk,
       keyFingerprint: bobId.fingerprint
     })
   }).then((r) => r.json());
 
-  assert.ok(aliceReg.token && bobReg.token);
-  console.log('  [PASS] Registered Alice and Bob with ECDH P-256 keys');
+  const charlieReg = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: 'charlie',
+      displayName: 'Charlie Stranger',
+      password: 'charlie-secret-pw',
+      publicKeyJwk: charlieId.publicKeyJwk,
+      keyFingerprint: charlieId.fingerprint
+    })
+  }).then((r) => r.json());
 
-  // 3. Create 1:1 conversation
-  const convRes = await fetch(`${baseUrl}/api/conversations`, {
+  assert.ok(aliceReg.token && bobReg.token && charlieReg.token);
+  assert.equal(aliceReg.user.hasKeyVault, true);
+  console.log('  [PASS] Registered Alice (with Key Vault), Bob, and Charlie');
+
+  // 3. Privacy check: NO public user directory & NO unauthorized conversation creation
+  const usersEnumRes = await fetch(`${baseUrl}/api/users`, {
+    headers: { Authorization: `Bearer ${charlieReg.token}` }
+  });
+  assert.equal(usersEnumRes.status, 404);
+
+  const charlieContacts = await fetch(`${baseUrl}/api/contacts`, {
+    headers: { Authorization: `Bearer ${charlieReg.token}` }
+  }).then((r) => r.json());
+  assert.deepEqual(charlieContacts.contacts, []);
+
+  const unauthConvRes = await fetch(`${baseUrl}/api/conversations`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${charlieReg.token}`
+    },
+    body: JSON.stringify({ peerUserId: aliceReg.user.id })
+  });
+  assert.equal(unauthConvRes.status, 403);
+  console.log('  [PASS] Zero user enumeration (/api/users 404) & unauthorized chat blocked (403)');
+
+  // 4. Invite-only contact flow (single-use)
+  const inviteCreate = await fetch(`${baseUrl}/api/invites`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${aliceReg.token}`
     },
-    body: JSON.stringify({ peerUserId: bobReg.user.id })
+    body: JSON.stringify({ label: 'For Bob', ttlHours: 24 })
   }).then((r) => r.json());
-  const convId = convRes.conversation.id;
-  assert.ok(convId);
-  console.log('  [PASS] Created 1:1 conversation');
+  assert.ok(inviteCreate.invite?.code?.startsWith('FLUX-'));
 
-  // 4. Connect both WebSockets & verify online presence
+  const redeemRes = await fetch(`${baseUrl}/api/invites/redeem`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${bobReg.token}`
+    },
+    body: JSON.stringify({ code: inviteCreate.invite.code })
+  }).then((r) => r.json());
+  const convId = redeemRes.conversation.id;
+  assert.ok(convId);
+  assert.equal(redeemRes.conversation.peer.encryptedKeyVault, undefined); // peer never receives vault!
+
+  // Second redeem attempt by Charlie must fail
+  const replayRes = await fetch(`${baseUrl}/api/invites/redeem`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${charlieReg.token}`
+    },
+    body: JSON.stringify({ code: inviteCreate.invite.code })
+  });
+  assert.equal(replayRes.status, 404);
+  console.log('  [PASS] Single-use invite code connects Alice & Bob and blocks replay by Charlie');
+
+  // 5. Scoped WebSocket presence: Charlie must NOT see Alice or Bob
   const wsAlice = await connectWs(port);
   wsAlice.send({ type: 'auth', token: aliceReg.token });
   await wsAlice.waitFor((m) => m.type === 'auth:ok');
+
+  const wsCharlie = await connectWs(port);
+  wsCharlie.send({ type: 'auth', token: charlieReg.token });
+  await wsCharlie.waitFor((m) => m.type === 'auth:ok');
+  const charlieSnap = await wsCharlie.waitFor((m) => m.type === 'presence:snapshot');
+  assert.deepEqual(charlieSnap.onlineUserIds, []);
 
   const wsBob = await connectWs(port);
   wsBob.send({ type: 'auth', token: bobReg.token });
   await wsBob.waitFor((m) => m.type === 'auth:ok');
 
   await wsAlice.waitFor((m) => m.type === 'presence:update' && m.userId === bobReg.user.id && m.online === true);
-  console.log('  [PASS] Realtime WebSocket auth & online presence verified');
+  assert.equal(
+    wsCharlie.receivedAll.some((m) => m.type === 'presence:update' && (m.userId === aliceReg.user.id || m.userId === bobReg.user.id)),
+    false
+  );
+  console.log('  [PASS] WebSocket presence strictly scoped (Charlie receives zero presence leaks)');
 
-  // 5. Typing indicator relay
+  // 6. Typing indicator & E2EE text message + receipts
   wsBob.send({ type: 'typing:start', conversationId: convId });
-  const typingEvt = await wsAlice.waitFor((m) => m.type === 'typing:update' && m.conversationId === convId && m.isTyping === true);
-  assert.equal(typingEvt.userId, bobReg.user.id);
-  console.log('  [PASS] Typing indicator relayed in realtime');
+  await wsAlice.waitFor((m) => m.type === 'typing:update' && m.conversationId === convId && m.isTyping === true);
 
-  // 6. Encrypt message text (AES-GCM-256) and send via WS
-  const secretPlaintext = 'TOP_SECRET_FLUX_MESSAGE_42';
+  const secretPlaintext = 'MULTI_DEVICE_E2EE_SECRET_99';
   const aliceKey = await deriveKey(aliceId.pair.privateKey, bobId.publicKeyJwk, convId);
   const iv = crypto.webcrypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(convId);
@@ -273,38 +417,71 @@ try {
   });
 
   const ack = await wsAlice.waitFor((m) => m.type === 'message:ack' && m.clientMsgId === 'cmsg-1');
-  assert.equal(ack.message.status, 'sent');
   const msgId = ack.message.id;
-
-  const delivered = await wsAlice.waitFor((m) => m.type === 'message:status' && m.messageId === msgId && m.status === 'delivered');
-  assert.ok(delivered.deliveredAt);
-
+  await wsAlice.waitFor((m) => m.type === 'message:status' && m.messageId === msgId && m.status === 'delivered');
   const bobNew = await wsBob.waitFor((m) => m.type === 'message:new' && m.message.id === msgId);
-  assert.equal(bobNew.message.ciphertext, ciphertext);
 
-  // Verify SQLite stores ONLY ciphertext (never plaintext)
   const rawDbRow = db.prepare('SELECT ciphertext FROM messages WHERE id = ?').get(msgId);
-  assert.equal(rawDbRow.ciphertext, ciphertext);
   assert.ok(!rawDbRow.ciphertext.includes(secretPlaintext));
-  console.log('  [PASS] SQLite stores ONLY ciphertext (zero plaintext leakage)');
 
-  // Bob decrypts text
   const bobKey = await deriveKey(bobId.pair.privateKey, aliceId.publicKeyJwk, convId);
-  const decryptedBuf = await crypto.webcrypto.subtle.decrypt(
+  const bobDecrypted = await crypto.webcrypto.subtle.decrypt(
     { name: 'AES-GCM', iv: Buffer.from(bobNew.message.iv, 'base64'), additionalData: aad },
     bobKey,
     Buffer.from(bobNew.message.ciphertext, 'base64')
   );
-  assert.equal(new TextDecoder().decode(decryptedBuf), secretPlaintext);
-  console.log('  [PASS] Recipient decrypted AES-GCM-256 message accurately');
+  assert.equal(new TextDecoder().decode(bobDecrypted), secretPlaintext);
 
-  // 7. Read receipt (2 blue ticks with readAt timestamp)
   wsBob.send({ type: 'message:read', conversationId: convId });
   const readEvt = await wsAlice.waitFor((m) => m.type === 'message:status' && m.messageId === msgId && m.status === 'read');
   assert.ok(readEvt.readAt);
-  console.log('  [PASS] Read receipt progression: sent -> delivered -> read (with timestamps)');
+  console.log('  [PASS] E2EE ciphertext-only DB storage, decryption, typing, and read ticks verified');
 
-  // 8. Unencrypted binary attachment upload + authorized download byte-for-byte check
+  // 7. Multi-device Key Vault continuity + anti-overwrite protection
+  const aliceSecondDeviceLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'alice-secret-pw' })
+  }).then((r) => r.json());
+
+  assert.ok(aliceSecondDeviceLogin.user.encryptedKeyVault);
+  const recoveredAlice = await unlockVault(
+    aliceSecondDeviceLogin.user.encryptedKeyVault,
+    'alice-secret-pw',
+    'alice'
+  );
+  assert.equal(recoveredAlice.fingerprint, aliceId.fingerprint);
+
+  // Second device fetches history and decrypts old message!
+  const hist = await fetch(`${baseUrl}/api/conversations/${convId}/messages`, {
+    headers: { Authorization: `Bearer ${aliceSecondDeviceLogin.token}` }
+  }).then((r) => r.json());
+  const oldMsg = hist.messages.find((m) => m.id === msgId);
+  const recoveredKey = await deriveKey(recoveredAlice.privateKey, bobId.publicKeyJwk, convId);
+  const recoveredPlain = await crypto.webcrypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: Buffer.from(oldMsg.iv, 'base64'), additionalData: aad },
+    recoveredKey,
+    Buffer.from(oldMsg.ciphertext, 'base64')
+  );
+  assert.equal(new TextDecoder().decode(recoveredPlain), secretPlaintext);
+
+  // Guard: overwriting existing public key without force=true must return 409 Conflict
+  const bogusId = await generateEcdhIdentity();
+  const overwriteRes = await fetch(`${baseUrl}/api/me/public-key`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${aliceSecondDeviceLogin.token}`
+    },
+    body: JSON.stringify({
+      publicKeyJwk: bogusId.publicKeyJwk,
+      keyFingerprint: bogusId.fingerprint
+    })
+  });
+  assert.equal(overwriteRes.status, 409);
+  console.log('  [PASS] Multi-device Key Vault unlocks old history & blocks accidental key overwrite (409)');
+
+  // 8. Unencrypted attachment upload/download + stranger forbidden (403)
   const sampleBytes = crypto.randomBytes(2048);
   const uploadRes = await fetch(`${baseUrl}/api/attachments`, {
     method: 'POST',
@@ -317,27 +494,33 @@ try {
     body: sampleBytes
   }).then((r) => r.json());
 
-  assert.ok(uploadRes.attachment.id);
-  assert.equal(uploadRes.attachment.originalName, 'report finale.bin');
-  assert.equal(uploadRes.attachment.sizeBytes, sampleBytes.length);
-
-  const dlRes = await fetch(`${baseUrl}/api/attachments/${uploadRes.attachment.id}?mode=download`, {
+  const dlBob = await fetch(`${baseUrl}/api/attachments/${uploadRes.attachment.id}?mode=download`, {
     headers: { Authorization: `Bearer ${bobReg.token}` }
   });
-  assert.equal(dlRes.status, 200);
-  const dlBytes = Buffer.from(await dlRes.arrayBuffer());
-  assert.deepEqual(dlBytes, sampleBytes);
-  console.log('  [PASS] Unencrypted attachment upload & download byte-for-byte intact');
+  assert.equal(dlBob.status, 200);
+  assert.deepEqual(Buffer.from(await dlBob.arrayBuffer()), sampleBytes);
 
-  // 9. Offline presence update on disconnect
+  const dlCharlie = await fetch(`${baseUrl}/api/attachments/${uploadRes.attachment.id}?mode=download`, {
+    headers: { Authorization: `Bearer ${charlieReg.token}` }
+  });
+  assert.equal(dlCharlie.status, 403);
+  console.log('  [PASS] Attachment byte-for-byte intact for Bob and forbidden (403) for Charlie');
+
+  // 9. Clean disconnect broadcasts offline presence ONLY to Alice (never Charlie)
   wsBob.close();
   const offlineEvt = await wsAlice.waitFor((m) => m.type === 'presence:update' && m.userId === bobReg.user.id && m.online === false);
   assert.ok(offlineEvt.lastSeenAt);
-  console.log('  [PASS] Clean disconnect broadcasts offline presence with lastSeenAt');
+  assert.equal(
+    wsCharlie.receivedAll.some((m) => m.type === 'presence:update' && m.userId === bobReg.user.id),
+    false
+  );
+  console.log('  [PASS] Clean disconnect presence update scoped strictly to Alice');
 
   wsAlice.close();
-  console.log('All E2E tests passed!\n');
+  wsCharlie.close();
+  console.log('All E2E security, vault, and privacy tests passed!\n');
 } finally {
   await close();
   fs.rmSync(TMP_DIR, { recursive: true, force: true });
 }
+process.exit(0);

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getUserByToken } from './auth.js';
-import { formatMessage, MESSAGE_SELECT_SQL } from './db.js';
+import { formatMessage, getRelatedPeerIds, MESSAGE_SELECT_SQL } from './db.js';
 import { isConversationMember } from './uploads.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -54,9 +54,8 @@ function closeSocket(socket, code = 1000, reason = '') {
 }
 
 /**
- * Create a zero-dependency RFC 6455 WebSocket Realtime Hub attached to an HTTP server.
- * Handles auth, presence heartbeat, encrypted message relay, delivery/read receipts,
- * and typing indicators.
+ * Zero-dependency RFC 6455 WebSocket Realtime Hub.
+ * Presence snapshots and updates are strictly scoped to connected contacts only.
  */
 export function createRealtimeHub(db) {
   /** @type {Map<string, Set<object>>} */
@@ -68,8 +67,12 @@ export function createRealtimeHub(db) {
     return Boolean(set && set.size > 0);
   }
 
-  function getOnlineUserIds() {
-    return Array.from(clientsByUser.keys()).filter((id) => isUserOnline(id));
+  function getOnlineUserIdsForPeers(peerIds) {
+    const out = [];
+    for (const id of peerIds) {
+      if (isUserOnline(id)) out.push(id);
+    }
+    return out;
   }
 
   function emitToUser(userId, payload) {
@@ -81,17 +84,42 @@ export function createRealtimeHub(db) {
     return set.size > 0;
   }
 
-  function broadcastPresence(userId, online, lastSeenAt = null) {
+  function broadcastPresenceToContacts(userId, online, lastSeenAt = null) {
+    const related = getRelatedPeerIds(db, userId);
+    if (related.size === 0) return;
     const msg = {
       type: 'presence:update',
       userId,
       online,
       lastSeenAt: lastSeenAt || Date.now()
     };
-    for (const client of allClients) {
-      if (client.userId) {
-        sendJson(client.socket, msg);
-      }
+    for (const peerId of related) {
+      emitToUser(peerId, msg);
+    }
+  }
+
+  function notifyContactAdded(creatorId, redeemerId, conversationId) {
+    const now = Date.now();
+    emitToUser(creatorId, {
+      type: 'contact:added',
+      conversationId,
+      peerUserId: redeemerId
+    });
+    if (isUserOnline(redeemerId)) {
+      emitToUser(creatorId, {
+        type: 'presence:update',
+        userId: redeemerId,
+        online: true,
+        lastSeenAt: now
+      });
+    }
+    if (isUserOnline(creatorId)) {
+      emitToUser(redeemerId, {
+        type: 'presence:update',
+        userId: creatorId,
+        online: true,
+        lastSeenAt: now
+      });
     }
   }
 
@@ -133,7 +161,7 @@ export function createRealtimeHub(db) {
           clientsByUser.delete(client.userId);
           const now = Date.now();
           db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(now, client.userId);
-          broadcastPresence(client.userId, false, now);
+          broadcastPresenceToContacts(client.userId, false, now);
         }
       }
     }
@@ -222,7 +250,6 @@ export function createRealtimeHub(db) {
       message: sentMsg
     });
 
-    // If recipient is online, push message and emit delivered (2 ticks)
     if (recipientOnline) {
       emitToUser(recipientId, {
         type: 'message:new',
@@ -231,7 +258,6 @@ export function createRealtimeHub(db) {
       db.prepare('UPDATE messages SET status = ?, delivered_at = ? WHERE id = ?')
         .run(initialStatus, deliveredAt, msgId);
 
-      // Update sender's other tabs and current tab with delivered receipt
       emitToUser(client.userId, {
         type: 'message:status',
         conversationId,
@@ -241,7 +267,6 @@ export function createRealtimeHub(db) {
       });
     }
 
-    // Mirror message to sender's other open tabs
     const senderSockets = clientsByUser.get(client.userId);
     if (senderSockets) {
       for (const other of senderSockets) {
@@ -344,13 +369,15 @@ export function createRealtimeHub(db) {
         serverTime: Date.now()
       });
 
+      // Strictly scoped presence snapshot: only authorized contacts/conversations
+      const relatedPeers = getRelatedPeerIds(db, user.id);
       sendJson(client.socket, {
         type: 'presence:snapshot',
-        onlineUserIds: getOnlineUserIds()
+        onlineUserIds: getOnlineUserIdsForPeers(relatedPeers)
       });
 
       if (!wasOnline) {
-        broadcastPresence(user.id, true, Date.now());
+        broadcastPresenceToContacts(user.id, true, Date.now());
       }
       markPendingDeliveredForUser(user.id);
       return;
@@ -461,7 +488,6 @@ export function createRealtimeHub(db) {
           return;
         }
         if (opcode === 0x9) {
-          // Ping -> Pong
           client.lastActivity = Date.now();
           if (!socket.destroyed && socket.writable) {
             socket.write(encodeFrame(0xa, payload));
@@ -474,7 +500,6 @@ export function createRealtimeHub(db) {
         }
 
         if (opcode === 0x0) {
-          // Continuation frame
           client.fragChunks.push(payload);
           if (fin) {
             const full = Buffer.concat(client.fragChunks);
@@ -534,7 +559,8 @@ export function createRealtimeHub(db) {
   return {
     handleUpgrade,
     isUserOnline,
-    getOnlineUserIds,
+    getOnlineUserIdsForPeers,
+    notifyContactAdded,
     clientsByUser,
     shutdown
   };

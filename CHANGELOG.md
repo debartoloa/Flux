@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-30
+
+### Added
+- **Multi-Device Encrypted Key Vault:** Client-side `PBKDF2-SHA-256` (210k iterations) + `AES-GCM-256` encrypted Key Vault (`users.encrypted_key_vault`, `PUT /api/me/key-vault`) with per-`userId` IndexedDB isolation, automatic unlock on new devices, optional dedicated Zero-Knowledge passphrase mode, legacy device migration banner, and `409 Conflict` server-side anti-overwrite guard.
+- **Invite-Only Privacy Model:** Explicit `contacts` graph and single-use, expiring, revocable invite codes (`FLUX-XXXX-XXXX-XXXX`, stored hashed via SHA-256 in `invites`) with `POST/GET/DELETE /api/invites`, `POST /api/invites/redeem`, and `GET /api/contacts`.
+- **Database Migration (`worker/migration_v0.3.0.sql`):** Non-destructive migration adding `encrypted_key_vault`, `contacts`, `invites`, and backfilling existing conversations into `contacts`.
+
+### Changed
+- **Scoped Realtime Presence:** Both `FluxRealtimeDO` (Cloudflare Workers) and `server/ws-server.js` now restrict `presence:snapshot` and `presence:update` exclusively to connected contacts, plus emit `contact:added` when an invite is redeemed.
+- Replaced the "New Chat" user search modal with the invite-code redeem/generate interface.
+- Bumped version and Service Worker cache to `v0.3.0` (`flux-v0.3.0`).
+
+### Removed
+- Removed global public user listing endpoint `GET /api/users` to eliminate user enumeration and unauthorized presence/key exposure.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
