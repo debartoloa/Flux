@@ -20,10 +20,11 @@ import {
   normalizeInviteCode,
   sanitizeFilename
 } from './format.js';
+import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_ACTIVE_INVITES = 10;
 const INLINE_PREVIEW_MIMES = new Set([
@@ -99,7 +100,8 @@ export default {
           ok: true,
           version: APP_VERSION,
           runtime: 'cloudflare-workers',
-          r2Enabled: Boolean(env.ATTACHMENTS)
+          r2Enabled: Boolean(env.ATTACHMENTS),
+          pushEnabled: isVapidConfigured(env)
         });
       }
 
@@ -292,6 +294,96 @@ export default {
           return jsonResponse(200, {
             user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
           });
+        }
+
+        // GET /api/push/vapid-public-key
+        if (method === 'GET' && pathname === '/api/push/vapid-public-key') {
+          if (!isVapidConfigured(env)) {
+            return jsonResponse(503, { configured: false, error: 'Web Push VAPID non configurato sul server.' });
+          }
+          return jsonResponse(200, { configured: true, publicKey: env.VAPID_PUBLIC_KEY });
+        }
+
+        // GET /api/push/status
+        if (method === 'GET' && pathname === '/api/push/status') {
+          const row = await env.DB.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).bind(user.id).first();
+          return jsonResponse(200, {
+            configured: isVapidConfigured(env),
+            deviceCount: Number(row?.cnt || 0)
+          });
+        }
+
+        // POST /api/push/subscribe (register or reassign device endpoint to authenticated user)
+        if (method === 'POST' && pathname === '/api/push/subscribe') {
+          const body = await readJson(request);
+          const endpoint = String(body?.endpoint || '').trim();
+          const p256dh = String(body?.keys?.p256dh || '').trim();
+          const auth = String(body?.keys?.auth || '').trim();
+          const userAgent = String(body?.userAgent || request.headers.get('User-Agent') || '').slice(0, 200);
+
+          let parsedEndpoint;
+          try {
+            parsedEndpoint = new URL(endpoint);
+          } catch {
+            return jsonResponse(400, { error: 'Endpoint push non valido.' });
+          }
+          if (parsedEndpoint.protocol !== 'https:' || endpoint.length > 1024) {
+            return jsonResponse(400, { error: 'Endpoint push deve usare HTTPS.' });
+          }
+          if (!p256dh || !auth || p256dh.length > 256 || auth.length > 256) {
+            return jsonResponse(400, { error: 'Chiavi subscription push mancanti o non valide.' });
+          }
+
+          const now = Date.now();
+          const existing = await env.DB.prepare(
+            'SELECT id FROM push_subscriptions WHERE endpoint = ?'
+          ).bind(endpoint).first();
+
+          if (existing) {
+            await env.DB.prepare(`
+              UPDATE push_subscriptions
+              SET user_id = ?, p256dh = ?, auth = ?, user_agent = ?, updated_at = ?
+              WHERE id = ?
+            `).bind(user.id, p256dh, auth, userAgent, now, existing.id).run();
+          } else {
+            const id = crypto.randomUUID();
+            await env.DB.prepare(`
+              INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(id, user.id, endpoint, p256dh, auth, userAgent, now, now).run();
+          }
+
+          const countRow = await env.DB.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).bind(user.id).first();
+          return jsonResponse(200, { ok: true, deviceCount: Number(countRow?.cnt || 0) });
+        }
+
+        // POST /api/push/unsubscribe (revoke single device endpoint or all for account)
+        if (method === 'POST' && pathname === '/api/push/unsubscribe') {
+          const body = await readJson(request) || {};
+          const endpoint = String(body.endpoint || '').trim();
+          if (endpoint) {
+            await env.DB.prepare(
+              'DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?'
+            ).bind(user.id, endpoint).run();
+          } else if (body.all === true) {
+            await env.DB.prepare(
+              'DELETE FROM push_subscriptions WHERE user_id = ?'
+            ).bind(user.id).run();
+          }
+          const countRow = await env.DB.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).bind(user.id).first();
+          return jsonResponse(200, { ok: true, deviceCount: Number(countRow?.cnt || 0) });
+        }
+
+        // POST /api/push/test (trigger a stealth test push immediately)
+        if (method === 'POST' && pathname === '/api/push/test') {
+          const result = await sendStealthPushToUser(env, user.id);
+          return jsonResponse(200, result);
         }
 
         // GET /api/contacts (strictly scoped to connected contacts only; NO public user list)

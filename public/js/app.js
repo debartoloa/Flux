@@ -18,8 +18,16 @@ import {
   unlockEncryptedKeyVault,
   verifyPinCode
 } from './crypto.js';
-import { createWakeLockManager, initPomodoroController } from './pomodoro.js';
-import { initPwa, sendDiscreetNotification } from './pwa.js';
+import { createWakeLockManager, initPomodoroController, playBellChime } from './pomodoro.js';
+import {
+  getCurrentPushSubscription,
+  getPushSupportInfo,
+  initPwa,
+  sendDiscreetNotification,
+  subscribeDevicePush,
+  syncExistingPushSubscription,
+  unsubscribeDevicePush
+} from './pwa.js';
 import { createRealtimeClient } from './realtime.js';
 import {
   clearSession,
@@ -402,7 +410,10 @@ async function handleRealtimeEvent(evt) {
           const conv = getConversationById(msg.conversationId);
           if (conv) conv.unreadCount = (conv.unreadCount || 0) + 1;
           rerenderSidebar();
-          if (store.settings.discreetNotifications) sendDiscreetNotification();
+          if (store.settings.discreetNotifications) {
+            if (store.settings.soundEnabled) playBellChime();
+            sendDiscreetNotification();
+          }
         }
       }
       break;
@@ -613,6 +624,9 @@ async function bootstrapChatSession() {
       openVaultUnlockModal(true);
     }
     await loadConversations();
+    if (store.settings.discreetNotifications) {
+      syncExistingPushSubscription(apiRequest);
+    }
     if (store.token && !realtime.isOpen()) {
       realtime.connect(store.token);
     }
@@ -1251,6 +1265,49 @@ function syncSettingsUi() {
   const hasPin = Boolean(getPinConfig());
   document.getElementById('pin-status-label').textContent = hasPin ? 'Attivo' : 'Disattivo';
   document.getElementById('setting-pin-clear-btn').hidden = !hasPin;
+  refreshPushSettingsUi();
+}
+
+async function refreshPushSettingsUi() {
+  const statusEl = document.getElementById('push-status-label');
+  const toggleEl = document.getElementById('setting-discreet-notif');
+  const testBtn = document.getElementById('push-test-btn');
+  const revokeAllBtn = document.getElementById('push-revoke-all-btn');
+  if (!statusEl) return;
+
+  const support = getPushSupportInfo();
+  if (!support.supported) {
+    statusEl.textContent = support.reason;
+    toggleEl.checked = false;
+    testBtn.hidden = true;
+    revokeAllBtn.hidden = true;
+    return;
+  }
+
+  try {
+    const [sub, serverStatus] = await Promise.all([
+      getCurrentPushSubscription(),
+      apiRequest('/api/push/status').catch(() => ({ configured: true, deviceCount: 0 }))
+    ]);
+    const isSubscribed = Boolean(sub);
+    toggleEl.checked = isSubscribed;
+    saveSettings({ discreetNotifications: isSubscribed });
+
+    const count = Number(serverStatus?.deviceCount || 0);
+    if (!serverStatus?.configured) {
+      statusEl.textContent = 'Web Push VAPID non configurato sul server.';
+    } else if (isSubscribed) {
+      statusEl.textContent = `Attive su questo dispositivo · ${count} ${count === 1 ? 'dispositivo collegato' : 'dispositivi collegati'} (suono gestito dal sistema a schermo bloccato).`;
+    } else {
+      statusEl.textContent = count > 0
+        ? `Disattive su questo dispositivo · ${count} altri dispositivi collegati.`
+        : 'Disattive. Attiva per ricevere promemoria neutri del timer anche a app chiusa.';
+    }
+    testBtn.hidden = !isSubscribed;
+    revokeAllBtn.hidden = count === 0;
+  } catch {
+    statusEl.textContent = 'Impossibile verificare lo stato Web Push.';
+  }
 }
 
 document.getElementById('open-settings-btn').addEventListener('click', () => {
@@ -1288,17 +1345,58 @@ settingWakeToggle.addEventListener('change', (e) => {
   applyWakeLockSetting(e.target.checked);
 });
 document.getElementById('setting-discreet-notif').addEventListener('change', async (e) => {
-  const want = e.target.checked;
-  if (want && 'Notification' in window && Notification.permission === 'default') {
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') {
-      e.target.checked = false;
+  const toggle = e.target;
+  const want = toggle.checked;
+  toggle.disabled = true;
+  try {
+    if (want) {
+      await subscribeDevicePush(apiRequest);
+      saveSettings({ discreetNotifications: true });
+      showToast('Notifiche stealth in background attivate!');
+    } else {
+      await unsubscribeDevicePush(apiRequest, false);
       saveSettings({ discreetNotifications: false });
-      showToast('Permesso notifiche negato dal browser.');
-      return;
+      showToast('Notifiche disattivate su questo dispositivo.');
     }
+  } catch (err) {
+    toggle.checked = !want;
+    saveSettings({ discreetNotifications: toggle.checked });
+    showToast(err.message || 'Errore configurazione Web Push.', 3800);
+  } finally {
+    toggle.disabled = false;
+    await refreshPushSettingsUi();
   }
-  saveSettings({ discreetNotifications: want });
+});
+
+document.getElementById('push-test-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('push-test-btn');
+  btn.disabled = true;
+  btn.textContent = 'Invio...';
+  try {
+    const res = await apiRequest('/api/push/test', { method: 'POST' });
+    if (res.sent > 0) {
+      showToast('Notifica stealth inviata!');
+    } else {
+      showToast('Nessun dispositivo raggiungibile: riattiva il toggle.');
+    }
+  } catch (err) {
+    showToast(err.message || 'Invio test fallito.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Invia notifica di test';
+  }
+});
+
+document.getElementById('push-revoke-all-btn').addEventListener('click', async () => {
+  if (!confirm('Revocare le notifiche push su tutti i dispositivi collegati a questo account?')) return;
+  try {
+    await unsubscribeDevicePush(apiRequest, true);
+    saveSettings({ discreetNotifications: false });
+    await refreshPushSettingsUi();
+    showToast('Notifiche revocate su tutti i dispositivi.');
+  } catch (err) {
+    showToast(err.message || 'Errore revoca dispositivi.');
+  }
 });
 
 document.getElementById('setting-pin-save-btn').addEventListener('click', async () => {
@@ -1368,6 +1466,11 @@ document.getElementById('import-keys-input').addEventListener('change', async (e
 
 document.getElementById('logout-btn').addEventListener('click', async () => {
   try {
+    await unsubscribeDevicePush(apiRequest, false);
+  } catch {
+    // ignore push revoke error on offline logout
+  }
+  try {
     await apiRequest('/api/auth/logout', { method: 'POST' });
   } catch {
     // proceed with local logout even offline
@@ -1375,6 +1478,7 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
   realtime.disconnect();
   clearActiveIdentity();
   clearSession();
+  saveSettings({ discreetNotifications: false });
   closeAllModals();
   transitionTo(APP_STATES.COVER_POMODORO, 'logout');
   showToast('Disconnessione effettuata.');
@@ -1382,7 +1486,14 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
 
 // ==================== BOOTSTRAP ====================
 applyTheme(store.settings.theme || 'cobalt', false);
-initPwa({ showToast });
+initPwa({
+  showToast,
+  onForceStealthCover: () => {
+    if (getAppState() !== APP_STATES.COVER_POMODORO) {
+      lockToCover('notification-click');
+    }
+  }
+});
 bindScrollableHoverFix();
 bindGlassSpotlight();
 syncViews(APP_STATES.COVER_POMODORO);

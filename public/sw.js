@@ -1,4 +1,4 @@
-const SW_VERSION = '0.3.0';
+const SW_VERSION = '0.4.0';
 const CACHE_NAME = `flux-v${SW_VERSION}`;
 
 // Only static core assets are listed here so cache.addAll() never fails atomically.
@@ -57,6 +57,42 @@ self.addEventListener('message', (event) => {
       event.source.postMessage({ type: 'VERSION', version: SW_VERSION });
     }
   }
+});
+
+// ==================== STEALTH WEB PUSH (CLOSED APP / LOCKSCREEN) ====================
+// Always displays a neutral Pomodoro timer notification (required by iOS Safari & Chrome)
+// with tag-based grouping and ZERO chat metadata.
+self.addEventListener('push', (event) => {
+  event.waitUntil(
+    self.registration.showNotification('Flux', {
+      body: 'Sessione di concentrazione pronta. Tocca per aprire il timer.',
+      icon: './assets/icons/icon-192.png',
+      badge: './assets/icons/icon-192.png',
+      tag: 'flux-session-reminder',
+      renotify: true,
+      silent: false,
+      data: { url: './' }
+    })
+  );
+});
+
+// Opening a stealth notification ALWAYS returns to the Pomodoro cover screen, never directly to a chat.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          client.postMessage({ type: 'FORCE_STEALTH_COVER' });
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('./');
+      }
+      return undefined;
+    })
+  );
 });
 
 self.addEventListener('fetch', (event) => {

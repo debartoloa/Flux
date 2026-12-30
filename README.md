@@ -1,4 +1,4 @@
-# Flux (`v0.3.0`)
+# Flux (`v0.4.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes in Settings.
 
@@ -40,9 +40,12 @@ The entire project runs with **zero external npm dependencies** and **zero front
 - **Unencrypted Attachments:**
   - Any file format supported via file picker or drag & drop.
   - Uploaded and downloaded directly in plaintext for fast streaming, inline image lightbox preview, inline PDF preview, upload progress bar, and original filename/size preservation.
-- **PWA & Discreet Notifications:**
+- **PWA & Background Stealth Web Push (VAPID RFC 8292):**
   - Installable on desktop and mobile (`manifest.json` with neutral timer icon, inline base64 `apple-touch-icon`, Network-First Service Worker, and in-app update banner).
-  - Discreet browser notifications never expose sender names, message text, or chat context.
+  - Standard **Web Push with VAPID ES256** (`worker/push.js` / `server/push.js`, zero external libraries) delivers alerts even when the app is closed or the phone screen is locked.
+  - Uses **zero-payload ("tickle") pushes** (`Content-Length: 0`, `Topic: flux-session`) so zero sender names, conversation IDs, or text ever reach Apple/Google/Mozilla push servers.
+  - The Service Worker (`public/sw.js`) always displays a neutral grouped Pomodoro reminder (`tag: 'flux-session-reminder'`, `renotify: true`) and clicking it **always returns to the Pomodoro cover screen** (`FORCE_STEALTH_COVER`), never opening a chat directly.
+  - Subscriptions are bound per account/device, automatically updated on login, pruned on `404`/`410 Gone`, and revoked on logout or via Settings.
 
 ---
 
@@ -101,6 +104,8 @@ AGY-FLUX/
 - `GET /api/me` / `PATCH /api/me` — Read or update profile (`displayName`, `statusText`, `avatarColor`).
 - `PUT /api/me/public-key` — Publish device `publicKeyJwk` and `keyFingerprint` (`409` guard against accidental overwrite).
 - `PUT /api/me/key-vault` — Save or re-encrypt the client-side Key Vault for multi-device decryption continuity.
+- `GET /api/push/vapid-public-key` / `GET /api/push/status` — Retrieve VAPID public key and linked device count.
+- `POST /api/push/subscribe` / `POST /api/push/unsubscribe` / `POST /api/push/test` — Register, revoke, or test stealth Web Push subscriptions.
 - `GET /api/contacts` — List only connected contacts (no public user directory).
 - `GET /api/invites` / `POST /api/invites` / `DELETE /api/invites/:id` — Manage single-use expiring invite codes.
 - `POST /api/invites/redeem` — Redeem an invite code to connect and open a 1:1 conversation.
@@ -169,4 +174,8 @@ npm test
 2. **Metadata Visibility:** The server sees sender/recipient IDs, conversation IDs, timestamps, delivery/read states, online presence, and attachment names/sizes/MIME types.
 3. **Client-Side Disguise Limitations:** The Pomodoro cover provides casual visual privacy ("shoulder-surfing" protection) and rapid locking. It does not conceal network traffic, installed PWA files, or browser storage from someone with forensic access to the device.
 4. **Device Key Lifecycle:** Private keys are stored locally in IndexedDB. If browser data is cleared without exporting a key backup JSON, previously encrypted text messages cannot be decrypted.
-5. **HTTPS Requirement:** In production, deploy behind HTTPS (TLS) so `window.crypto.subtle`, Service Workers, and `navigator.wakeLock` operate in a Secure Context (`http://localhost` works locally).
+5. **HTTPS Requirement:** In production, deploy behind HTTPS (TLS) so `window.crypto.subtle`, Service Workers, `PushManager`, and `navigator.wakeLock` operate in a Secure Context (`http://localhost` works locally).
+6. **OS/Browser Web Push & Audio Trade-offs:**
+   - **iOS / iPadOS (Safari 16.4+):** Background Web Push requires adding Flux to the Home Screen first (*Share → Add to Home Screen*) and granting permission via a user tap inside the installed PWA.
+   - **Background Notification Sound:** Standard Web Push does not allow custom audio files (such as the in-app Web Audio Pomodoro chime) while the app is closed or the screen is locked — iOS, Android, and desktop OSes enforce the default system notification tone. The custom Pomodoro chime is preserved whenever Flux is open in the foreground.
+   - **Visible Notification Requirement:** Safari/iOS requires every `push` event to call `showNotification(...)`; silent background wake-ups are disallowed and cause subscription revocation. Flux therefore always displays a neutral Pomodoro reminder grouped under a single tag (`flux-session-reminder`).

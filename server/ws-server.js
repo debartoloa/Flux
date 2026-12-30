@@ -57,7 +57,7 @@ function closeSocket(socket, code = 1000, reason = '') {
  * Zero-dependency RFC 6455 WebSocket Realtime Hub.
  * Presence snapshots and updates are strictly scoped to connected contacts only.
  */
-export function createRealtimeHub(db) {
+export function createRealtimeHub(db, pushService = null) {
   /** @type {Map<string, Set<object>>} */
   const clientsByUser = new Map();
   const allClients = new Set();
@@ -265,6 +265,8 @@ export function createRealtimeHub(db) {
         status: 'delivered',
         deliveredAt
       });
+    } else if (pushService) {
+      pushService.sendStealthPushToUser(recipientId).catch(() => {});
     }
 
     const senderSockets = clientsByUser.get(client.userId);

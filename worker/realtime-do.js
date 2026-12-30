@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { getUserByToken } from './auth.js';
 import { formatMessage, getRelatedPeerIds, isConversationMember, MESSAGE_SELECT_SQL } from './format.js';
+import { sendStealthPushToUser } from './push.js';
 
 /**
  * Durable Object handling realtime WebSocket connections via the
@@ -239,6 +240,10 @@ export class FluxRealtimeDO extends DurableObject {
         status: 'delivered',
         deliveredAt: now
       });
+    } else {
+      // Recipient has no active WebSocket (app closed, backgrounded, or locked on Pomodoro cover):
+      // trigger payload-less stealth Web Push in background without blocking message ACK.
+      this.ctx.waitUntil(sendStealthPushToUser(this.env, recipientId));
     }
 
     // Mirror to sender's other open tabs

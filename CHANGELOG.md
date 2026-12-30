@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- **Stealth Background Web Push (VAPID RFC 8292 / RFC 8030):** Zero-dependency `ECDSA P-256` VAPID push sender (`worker/push.js`, `server/push.js`) using payload-less "tickle" pushes so zero chat metadata ever reaches external push servers.
+- **Per-Device Subscription Lifecycle:** New `push_subscriptions` table (`worker/migration_v0.4.0.sql`), REST endpoints (`/api/push/vapid-public-key`, `/api/push/status`, `/api/push/subscribe`, `/api/push/unsubscribe`, `/api/push/test`), automatic `404`/`410 Gone` pruning, automatic revoke on logout, and Settings UI with device count, iOS Home Screen guidance, test button, and revoke-all action.
+- **Service Worker Stealth Push & Click Guard (`flux-v0.4.0`):** Displays a grouped neutral Pomodoro reminder (`tag: 'flux-session-reminder'`, `renotify: true`) on every push and forces returning to `COVER_POMODORO` (`FORCE_STEALTH_COVER`) when tapped.
+- Preserved the in-app Web Audio Pomodoro bell chime for foreground discreet notifications.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

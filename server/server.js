@@ -27,13 +27,14 @@ import {
   handleUploadStream,
   isConversationMember
 } from './uploads.js';
+import { createPushService, initLocalVapidConfig } from './push.js';
 import { createRealtimeHub } from './ws-server.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 const MAX_ACTIVE_INVITES = 10;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -178,7 +179,10 @@ export function createFluxServer(options = {}) {
   const maxUploadBytes = options.maxUploadBytes || Number(process.env.FLUX_MAX_UPLOAD_BYTES || 50 * 1024 * 1024);
 
   const db = initDatabase(dbPath);
-  const hub = createRealtimeHub(db);
+  const vapidPromise = initLocalVapidConfig(path.dirname(dbPath));
+  const pushService = createPushService(db, vapidPromise);
+  const allowLocalPushEndpoints = Boolean(options.allowLocalPushEndpoints);
+  const hub = createRealtimeHub(db, pushService);
   const startedAt = Date.now();
 
   const server = http.createServer(async (req, res) => {
@@ -195,6 +199,7 @@ export function createFluxServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           version: APP_VERSION,
+          pushEnabled: true,
           uptimeSec: Math.round((Date.now() - startedAt) / 1000)
         });
         return;
@@ -407,6 +412,96 @@ export function createFluxServer(options = {}) {
           sendJson(res, 200, {
             user: formatPublicUser(updated, new Set([user.id]), { includePrivateVault: true })
           });
+          return;
+        }
+
+        // GET /api/push/vapid-public-key
+        if (method === 'GET' && pathname === '/api/push/vapid-public-key') {
+          const publicKey = await pushService.getPublicKey();
+          sendJson(res, 200, { configured: true, publicKey });
+          return;
+        }
+
+        // GET /api/push/status
+        if (method === 'GET' && pathname === '/api/push/status') {
+          const row = db.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).get(user.id);
+          sendJson(res, 200, { configured: true, deviceCount: Number(row?.cnt || 0) });
+          return;
+        }
+
+        // POST /api/push/subscribe
+        if (method === 'POST' && pathname === '/api/push/subscribe') {
+          const body = await readJsonBody(req);
+          const endpoint = String(body.endpoint || '').trim();
+          const p256dh = String(body.keys?.p256dh || '').trim();
+          const auth = String(body.keys?.auth || '').trim();
+          const userAgent = String(body.userAgent || req.headers['user-agent'] || '').slice(0, 200);
+
+          let parsedEndpoint;
+          try {
+            parsedEndpoint = new URL(endpoint);
+          } catch {
+            sendJson(res, 400, { error: 'Endpoint push non valido.' });
+            return;
+          }
+          const isLocalTest = allowLocalPushEndpoints && (parsedEndpoint.hostname === '127.0.0.1' || parsedEndpoint.hostname === 'localhost');
+          if ((parsedEndpoint.protocol !== 'https:' && !isLocalTest) || endpoint.length > 1024) {
+            sendJson(res, 400, { error: 'Endpoint push deve usare HTTPS.' });
+            return;
+          }
+          if (!p256dh || !auth || p256dh.length > 256 || auth.length > 256) {
+            sendJson(res, 400, { error: 'Chiavi subscription push mancanti o non valide.' });
+            return;
+          }
+
+          const now = Date.now();
+          const existing = db.prepare(
+            'SELECT id FROM push_subscriptions WHERE endpoint = ?'
+          ).get(endpoint);
+          if (existing) {
+            db.prepare(`
+              UPDATE push_subscriptions
+              SET user_id = ?, p256dh = ?, auth = ?, user_agent = ?, updated_at = ?
+              WHERE id = ?
+            `).run(user.id, p256dh, auth, userAgent, now, existing.id);
+          } else {
+            db.prepare(`
+              INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(crypto.randomUUID(), user.id, endpoint, p256dh, auth, userAgent, now, now);
+          }
+
+          const countRow = db.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).get(user.id);
+          sendJson(res, 200, { ok: true, deviceCount: Number(countRow?.cnt || 0) });
+          return;
+        }
+
+        // POST /api/push/unsubscribe
+        if (method === 'POST' && pathname === '/api/push/unsubscribe') {
+          const body = await readJsonBody(req);
+          const endpoint = String(body.endpoint || '').trim();
+          if (endpoint) {
+            db.prepare(
+              'DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?'
+            ).run(user.id, endpoint);
+          } else if (body.all === true) {
+            db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(user.id);
+          }
+          const countRow = db.prepare(
+            'SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = ?'
+          ).get(user.id);
+          sendJson(res, 200, { ok: true, deviceCount: Number(countRow?.cnt || 0) });
+          return;
+        }
+
+        // POST /api/push/test
+        if (method === 'POST' && pathname === '/api/push/test') {
+          const result = await pushService.sendStealthPushToUser(user.id);
+          sendJson(res, 200, result);
           return;
         }
 

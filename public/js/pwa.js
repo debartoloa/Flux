@@ -3,12 +3,135 @@ import { APP_VERSION } from './config.js';
 let deferredPrompt = null;
 let userRequestedReload = false;
 
-function isStandaloneMode() {
+export function isStandaloneMode() {
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
 
-function isIosDevice() {
+export function isIosDevice() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export function getPushSupportInfo() {
+  const ios = isIosDevice();
+  const standalone = isStandaloneMode();
+  if (!window.isSecureContext) {
+    return { supported: false, reason: 'Richiede HTTPS (o http://localhost).' };
+  }
+  if (ios && !standalone) {
+    return {
+      supported: false,
+      iosNeedsInstall: true,
+      reason: 'Su iPhone/iPad le notifiche a schermo bloccato richiedono prima "Aggiungi alla schermata Home" da Safari.'
+    };
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return { supported: false, reason: 'Web Push non supportato da questo browser.' };
+  }
+  return { supported: true, ios, standalone };
+}
+
+export async function getCurrentPushSubscription() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeDevicePush(apiRequest) {
+  const support = getPushSupportInfo();
+  if (!support.supported) {
+    throw new Error(support.reason);
+  }
+
+  if (Notification.permission === 'denied') {
+    throw new Error('Permesso notifiche bloccato nelle impostazioni del browser/dispositivo.');
+  }
+  if (Notification.permission === 'default') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      throw new Error('Permesso notifiche non concesso.');
+    }
+  }
+
+  const keyRes = await apiRequest('/api/push/vapid-public-key');
+  if (!keyRes?.configured || !keyRes?.publicKey) {
+    throw new Error('Server Web Push non configurato (VAPID mancante).');
+  }
+
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey)
+    });
+  }
+
+  const json = sub.toJSON();
+  const res = await apiRequest('/api/push/subscribe', {
+    method: 'POST',
+    body: {
+      endpoint: json.endpoint,
+      keys: json.keys,
+      userAgent: navigator.userAgent.slice(0, 180)
+    }
+  });
+  return { subscription: sub, deviceCount: res?.deviceCount ?? 1 };
+}
+
+export async function syncExistingPushSubscription(apiRequest) {
+  const sub = await getCurrentPushSubscription();
+  if (!sub) return null;
+  const json = sub.toJSON();
+  if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) return null;
+  try {
+    return await apiRequest('/api/push/subscribe', {
+      method: 'POST',
+      body: {
+        endpoint: json.endpoint,
+        keys: json.keys,
+        userAgent: navigator.userAgent.slice(0, 180)
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function unsubscribeDevicePush(apiRequest, revokeAll = false) {
+  const sub = await getCurrentPushSubscription();
+  const endpoint = sub ? sub.endpoint : null;
+  if (endpoint || revokeAll) {
+    try {
+      await apiRequest('/api/push/unsubscribe', {
+        method: 'POST',
+        body: revokeAll ? { all: true } : { endpoint }
+      });
+    } catch {
+      // Proceed with local browser unsubscribe even if offline
+    }
+  }
+  if (sub) {
+    try {
+      await sub.unsubscribe();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function queryWorkerVersion(worker, timeoutMs = 3500) {
@@ -32,7 +155,7 @@ function queryWorkerVersion(worker, timeoutMs = 3500) {
   });
 }
 
-export function initPwa({ showToast }) {
+export function initPwa({ showToast, onForceStealthCover = () => {} }) {
   const installBtns = [
     document.getElementById('cover-install-btn'),
     document.getElementById('settings-install-btn')
@@ -89,7 +212,6 @@ export function initPwa({ showToast }) {
     showToast('Flux installata!');
   });
 
-  // Service Worker Registration & Multi-Trigger Update Check
   let waitingWorker = null;
 
   function showUpdateBanner(worker) {
@@ -105,7 +227,6 @@ export function initPwa({ showToast }) {
         reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         if (isManual) showToast(`App già aggiornata (v${APP_VERSION})`);
       } else {
-        // Never suppress silently on timeout (null)
         showUpdateBanner(reg.waiting);
       }
       return;
@@ -147,6 +268,12 @@ export function initPwa({ showToast }) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (userRequestedReload) {
         window.location.reload();
+      }
+    });
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'FORCE_STEALTH_COVER') {
+        onForceStealthCover();
       }
     });
 
@@ -197,11 +324,11 @@ export function initPwa({ showToast }) {
 export function sendDiscreetNotification() {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    // Never reveal sender, message text, or chat nature
+    // Neutral Pomodoro timer copy; never exposes sender, message text, or chat context
     new Notification('Flux', {
-      body: 'Promemoria sessione disponibile.',
+      body: 'Sessione di concentrazione pronta. Tocca per aprire il timer.',
       icon: './assets/icons/icon-192.png',
-      tag: 'flux-ping',
+      tag: 'flux-session-reminder',
       renotify: true
     });
   } catch {

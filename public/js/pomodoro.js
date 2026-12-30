@@ -116,7 +116,7 @@ export function createWakeLockManager(onStatusChange = () => {}) {
   };
 }
 
-function playBellChime() {
+export function playBellChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;

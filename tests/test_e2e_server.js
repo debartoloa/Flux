@@ -250,9 +250,37 @@ async function deriveKey(myPrivateKey, peerPubJwk, conversationId) {
 console.log('=== Flux End-to-End Security, Vault & Invite Tests ===');
 fs.mkdirSync(TMP_DIR, { recursive: true });
 
-const { server, db, close } = createFluxServer({ dbPath: DB_PATH, uploadDir: UPLOAD_DIR });
+const { server, db, close } = createFluxServer({
+  dbPath: DB_PATH,
+  uploadDir: UPLOAD_DIR,
+  allowLocalPushEndpoints: true
+});
+
+// Mock Push Service to validate RFC 8292 VAPID headers, zero-payload privacy, and 410 pruning
+const receivedPushes = [];
+const mockPushServer = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    receivedPushes.push({
+      url: req.url,
+      method: req.method,
+      headers: req.headers,
+      body: Buffer.concat(chunks).toString('utf8')
+    });
+    if (req.url === '/gone') {
+      res.writeHead(410);
+      res.end();
+    } else {
+      res.writeHead(201);
+      res.end();
+    }
+  });
+});
 
 try {
+  await new Promise((r) => mockPushServer.listen(0, '127.0.0.1', r));
+  const pushPort = mockPushServer.address().port;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -260,8 +288,9 @@ try {
   // 1. Health check
   const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.3.0');
-  console.log('  [PASS] GET /api/health (v0.3.0)');
+  assert.equal(health.version, '0.4.0');
+  assert.equal(health.pushEnabled, true);
+  console.log('  [PASS] GET /api/health (v0.4.0, pushEnabled=true)');
 
   // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();
@@ -516,10 +545,72 @@ try {
   );
   console.log('  [PASS] Clean disconnect presence update scoped strictly to Alice');
 
+  // 10. Stealth Web Push (VAPID RFC 8292): offline message triggers zero-payload push + 410 cleanup
+  const vapidRes = await fetch(`${baseUrl}/api/push/vapid-public-key`, {
+    headers: { Authorization: `Bearer ${bobReg.token}` }
+  }).then((r) => r.json());
+  assert.equal(vapidRes.configured, true);
+  assert.ok(vapidRes.publicKey.length > 60);
+
+  const okEndpoint = `http://127.0.0.1:${pushPort}/ok`;
+  const goneEndpoint = `http://127.0.0.1:${pushPort}/gone`;
+
+  await fetch(`${baseUrl}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobReg.token}` },
+    body: JSON.stringify({ endpoint: okEndpoint, keys: { p256dh: 'test-p256dh-1', auth: 'test-auth-1' } })
+  });
+  const sub2 = await fetch(`${baseUrl}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobReg.token}` },
+    body: JSON.stringify({ endpoint: goneEndpoint, keys: { p256dh: 'test-p256dh-2', auth: 'test-auth-2' } })
+  }).then((r) => r.json());
+  assert.equal(sub2.deviceCount, 2);
+
+  // Bob is offline: Alice sends another encrypted message -> server dispatches stealth push
+  wsAlice.send({
+    type: 'message:send',
+    conversationId: convId,
+    clientMsgId: 'cmsg-offline-push',
+    ciphertext,
+    iv: ivB64,
+    cryptoAlgo: 'ECDH-P256-AES-GCM-256',
+    senderKeyFp: aliceId.fingerprint,
+    recipientKeyFp: bobId.fingerprint
+  });
+  await wsAlice.waitFor((m) => m.type === 'message:ack' && m.clientMsgId === 'cmsg-offline-push');
+
+  // Wait briefly for async push delivery to local mock push server
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(receivedPushes.length, 2);
+  const okPush = receivedPushes.find((p) => p.url === '/ok');
+  assert.ok(okPush);
+  assert.equal(okPush.body, ''); // ZERO payload: no sender/text/conversation ever leaks!
+  assert.equal(okPush.headers.topic, 'flux-session');
+  assert.ok(okPush.headers.authorization.startsWith('vapid t='));
+  assert.ok(okPush.headers.authorization.includes(`, k=${vapidRes.publicKey}`));
+
+  // Verify 410 Gone subscription was auto-pruned
+  const statusAfter = await fetch(`${baseUrl}/api/push/status`, {
+    headers: { Authorization: `Bearer ${bobReg.token}` }
+  }).then((r) => r.json());
+  assert.equal(statusAfter.deviceCount, 1);
+
+  // Verify unsubscribe revokes remaining device
+  const unsub = await fetch(`${baseUrl}/api/push/unsubscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobReg.token}` },
+    body: JSON.stringify({ endpoint: okEndpoint })
+  }).then((r) => r.json());
+  assert.equal(unsub.deviceCount, 0);
+  console.log('  [PASS] Stealth Web Push VAPID headers, zero-payload privacy, 410 pruning & revoke verified');
+
   wsAlice.close();
   wsCharlie.close();
-  console.log('All E2E security, vault, and privacy tests passed!\n');
+  console.log('All E2E security, vault, privacy, and push tests passed!\n');
 } finally {
+  mockPushServer.closeAllConnections?.();
+  mockPushServer.close();
   await close();
   fs.rmSync(TMP_DIR, { recursive: true, force: true });
 }

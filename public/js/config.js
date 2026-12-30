@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export const APP_STATES = Object.freeze({
   COVER_POMODORO: 'COVER_POMODORO',
