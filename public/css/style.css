@@ -1572,23 +1572,31 @@ a {
   box-shadow: 0 4px 12px -2px var(--accent-glow);
 }
 
-/* Active Chat Pane */
+/* Active Chat Pane (displays selected wallpaper + tint crisply inside the chat box) */
 .chat-pane {
   position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(185%);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  background: var(--bg-canvas);
   border: 1px solid var(--glass-border);
   border-radius: 26px;
   box-shadow: var(--shadow-soft), inset 0 1px 0 var(--glass-highlight);
   overflow: hidden;
 }
 
+.chat-wallpaper-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--bg-canvas-grad);
+}
+
 .chat-empty {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1622,6 +1630,8 @@ a {
 }
 
 .active-chat {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   height: 100%;

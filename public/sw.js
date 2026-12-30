@@ -1,4 +1,4 @@
-const SW_VERSION = '0.6.1';
+const SW_VERSION = '0.6.2';
 const CACHE_NAME = `flux-v${SW_VERSION}`;
 
 // Only static core assets are listed here so cache.addAll() never fails atomically.
