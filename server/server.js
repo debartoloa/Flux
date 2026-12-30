@@ -34,7 +34,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.9.0';
 const MAX_ACTIVE_INVITES = 10;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -853,6 +853,58 @@ export function createFluxServer(options = {}) {
           }
           rows.reverse();
           sendJson(res, 200, { messages: rows.map(formatMessage) });
+          return;
+        }
+
+        // POST /api/conversations/:id/clear
+        const clearMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/clear$/);
+        if (method === 'POST' && clearMatch) {
+          const conversationId = decodeURIComponent(clearMatch[1]);
+          const conv = isConversationMember(db, conversationId, user.id);
+          if (!conv) {
+            sendJson(res, 403, { error: 'Forbidden.' });
+            return;
+          }
+          const attRows = db.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').all(conversationId);
+          for (const a of attRows) {
+            const p = path.join(uploadDir, path.basename(a.stored_name));
+            if (fs.existsSync(p)) {
+              fs.unlink(p, () => {});
+            }
+          }
+          db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
+          db.prepare('DELETE FROM attachments WHERE conversation_id = ?').run(conversationId);
+          hub.notifyConversationEvent('conversation:cleared', conversationId, [conv.user_a_id, conv.user_b_id]);
+          sendJson(res, 200, { ok: true, conversationId });
+          return;
+        }
+
+        // DELETE /api/conversations/:id (?removeContact=true)
+        const convDelMatch = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+        if (method === 'DELETE' && convDelMatch) {
+          const conversationId = decodeURIComponent(convDelMatch[1]);
+          const conv = isConversationMember(db, conversationId, user.id);
+          if (!conv) {
+            sendJson(res, 403, { error: 'Forbidden.' });
+            return;
+          }
+          const removeContact = parsedUrl.searchParams.get('removeContact') === 'true';
+          const attRows = db.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').all(conversationId);
+          for (const a of attRows) {
+            const p = path.join(uploadDir, path.basename(a.stored_name));
+            if (fs.existsSync(p)) {
+              fs.unlink(p, () => {});
+            }
+          }
+          db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
+          db.prepare('DELETE FROM attachments WHERE conversation_id = ?').run(conversationId);
+          db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
+          if (removeContact) {
+            const [userA, userB] = [conv.user_a_id, conv.user_b_id].sort();
+            db.prepare('DELETE FROM contacts WHERE user_a_id = ? AND user_b_id = ?').run(userA, userB);
+          }
+          hub.notifyConversationEvent('conversation:deleted', conversationId, [conv.user_a_id, conv.user_b_id], { removeContact });
+          sendJson(res, 200, { ok: true, conversationId, removeContact });
           return;
         }
 

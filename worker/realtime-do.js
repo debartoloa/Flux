@@ -90,6 +90,16 @@ export class FluxRealtimeDO extends DurableObject {
     }
   }
 
+  /**
+   * RPC method: notify both participants when a conversation is cleared or deleted.
+   */
+  async notifyConversationEvent(type, conversationId, userIds = [], extra = {}) {
+    const payload = { type, conversationId, ...extra };
+    for (const uid of userIds) {
+      this.emitToUser(uid, payload);
+    }
+  }
+
   isUserOnline(userId) {
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();

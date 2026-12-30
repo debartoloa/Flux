@@ -144,6 +144,13 @@ export function createRealtimeHub(db, pushService = null) {
     }
   }
 
+  function notifyConversationEvent(type, conversationId, userIds = [], extra = {}) {
+    const payload = { type, conversationId, ...extra };
+    for (const uid of userIds) {
+      emitToUser(uid, payload);
+    }
+  }
+
   function markPendingDeliveredForUser(userId) {
     const now = Date.now();
     const pending = db.prepare(`
@@ -591,6 +598,7 @@ export function createRealtimeHub(db, pushService = null) {
     getOnlineUserIdsForPeers,
     notifyContactAdded,
     notifyProfileUpdated,
+    notifyConversationEvent,
     clientsByUser,
     shutdown
   };

@@ -1,4 +1,4 @@
-# Flux (`v0.8.0`)
+# Flux (`v0.9.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes and 7 curated high-resolution JPEG wallpapers (plus **Aurora Pura**) with optional 10%-step color-graded theme tint overlay in Settings.
 
@@ -110,6 +110,8 @@ AGY-FLUX/
 - `GET /api/invites` / `POST /api/invites` / `DELETE /api/invites/:id` — Manage single-use expiring invite codes.
 - `POST /api/invites/redeem` — Redeem an invite code to connect and open a 1:1 conversation.
 - `GET /api/conversations` / `POST /api/conversations` — List or open 1:1 conversations (restricted to existing contacts).
+- `POST /api/conversations/:id/clear` — Delete all messages and attachments in a conversation while keeping the chat open.
+- `DELETE /api/conversations/:id?removeContact=true|false` — Delete the entire conversation and optionally remove the contact link.
 - `GET /api/conversations/:id/messages?limit=60&before=<ts>` — Paginated encrypted messages + attachment metadata.
 - `POST /api/attachments` — Raw binary plaintext upload (`X-Conversation-Id`, `X-File-Name`, `Content-Type`).
 - `GET /api/attachments/:id?mode=preview|download` — Authorized file streaming.

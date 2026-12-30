@@ -25,7 +25,7 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.9.0';
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
@@ -720,6 +720,82 @@ export default {
 
           const rows = (res.results || []).reverse();
           return jsonResponse(200, { messages: rows.map(formatMessage) });
+        }
+
+        // POST /api/conversations/:id/clear (delete all messages & attachments, keep chat)
+        const clearMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/clear$/);
+        if (method === 'POST' && clearMatch) {
+          const conversationId = decodeURIComponent(clearMatch[1]);
+          const conv = await isConversationMember(env.DB, conversationId, user.id);
+          if (!conv) return jsonResponse(403, { error: 'Forbidden.' });
+
+          const attRes = await env.DB.prepare(
+            'SELECT stored_name FROM attachments WHERE conversation_id = ?'
+          ).bind(conversationId).all();
+          const storedNames = (attRes.results || []).map((r) => r.stored_name);
+
+          if (env.ATTACHMENTS && storedNames.length > 0) {
+            await Promise.allSettled(storedNames.map((name) => env.ATTACHMENTS.delete(name)));
+          }
+
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?').bind(conversationId),
+            env.DB.prepare('DELETE FROM attachments WHERE conversation_id = ?').bind(conversationId)
+          ]);
+
+          try {
+            const stub = env.REALTIME.getByName('flux-global-hub');
+            await stub.notifyConversationEvent('conversation:cleared', conversationId, [conv.user_a_id, conv.user_b_id]);
+          } catch {
+            // Non-blocking
+          }
+
+          return jsonResponse(200, { ok: true, conversationId });
+        }
+
+        // DELETE /api/conversations/:id (?removeContact=true also deletes contact bond)
+        const convDelMatch = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+        if (method === 'DELETE' && convDelMatch) {
+          const conversationId = decodeURIComponent(convDelMatch[1]);
+          const conv = await isConversationMember(env.DB, conversationId, user.id);
+          if (!conv) return jsonResponse(403, { error: 'Forbidden.' });
+
+          const removeContact = url.searchParams.get('removeContact') === 'true';
+          const attRes = await env.DB.prepare(
+            'SELECT stored_name FROM attachments WHERE conversation_id = ?'
+          ).bind(conversationId).all();
+          const storedNames = (attRes.results || []).map((r) => r.stored_name);
+
+          if (env.ATTACHMENTS && storedNames.length > 0) {
+            await Promise.allSettled(storedNames.map((name) => env.ATTACHMENTS.delete(name)));
+          }
+
+          const stmts = [
+            env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?').bind(conversationId),
+            env.DB.prepare('DELETE FROM attachments WHERE conversation_id = ?').bind(conversationId),
+            env.DB.prepare('DELETE FROM conversations WHERE id = ?').bind(conversationId)
+          ];
+          if (removeContact) {
+            const [userA, userB] = [conv.user_a_id, conv.user_b_id].sort();
+            stmts.push(
+              env.DB.prepare('DELETE FROM contacts WHERE user_a_id = ? AND user_b_id = ?').bind(userA, userB)
+            );
+          }
+          await env.DB.batch(stmts);
+
+          try {
+            const stub = env.REALTIME.getByName('flux-global-hub');
+            await stub.notifyConversationEvent(
+              'conversation:deleted',
+              conversationId,
+              [conv.user_a_id, conv.user_b_id],
+              { removeContact }
+            );
+          } catch {
+            // Non-blocking
+          }
+
+          return jsonResponse(200, { ok: true, conversationId, removeContact });
         }
 
         // POST /api/attachments (unencrypted upload: R2 when enabled, D1 chunked storage fallback)

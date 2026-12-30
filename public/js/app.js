@@ -367,7 +367,8 @@ function getConversationById(convId) {
 function rerenderSidebar() {
   renderChatList({
     filterText: document.getElementById('chat-search-input').value,
-    onSelectConversation: openConversation
+    onSelectConversation: openConversation,
+    onLongPressConversation: openChatActionMenu
   });
 }
 
@@ -489,6 +490,37 @@ async function handleRealtimeEvent(evt) {
     case 'contact:added': {
       await loadConversations();
       showToast('Nuovo contatto collegato tramite invito!');
+      break;
+    }
+    case 'conversation:cleared': {
+      const convId = evt.conversationId;
+      store.messagesByConv.set(convId, []);
+      const conv = getConversationById(convId);
+      if (conv) {
+        conv.lastMessage = null;
+        conv.unreadCount = 0;
+      }
+      rerenderSidebar();
+      if (store.activeConversationId === convId) {
+        rerenderActiveChat(false);
+        showToast('Chat svuotata.');
+      }
+      break;
+    }
+    case 'conversation:deleted': {
+      const convId = evt.conversationId;
+      store.messagesByConv.delete(convId);
+      store.conversations = store.conversations.filter((c) => c.id !== convId);
+      if (store.activeConversationId === convId) {
+        stopTypingNow();
+        store.activeConversationId = null;
+        document.getElementById('active-chat-container').hidden = true;
+        document.getElementById('chat-empty-state').hidden = false;
+        chatShell.classList.remove('has-active-chat');
+        sendClientViewportState();
+      }
+      rerenderSidebar();
+      showToast(evt.removeContact ? 'Chat e contatto rimossi.' : 'Chat eliminata.');
       break;
     }
     case 'profile:updated': {
@@ -1221,6 +1253,132 @@ document.getElementById('vault-setup-form').addEventListener('submit', async (e)
     btn.textContent = 'Cifra e sincronizza Vault';
   }
 });
+
+// ==================== LONG-PRESS CHAT ACTION MENU ====================
+let actionMenuConvId = null;
+
+function openChatActionMenu(convId) {
+  const conv = getConversationById(convId);
+  if (!conv) return;
+  actionMenuConvId = convId;
+  const peer = conv.peer || {};
+  applyAvatarToElement(document.getElementById('action-sheet-avatar'), peer);
+  document.getElementById('action-sheet-title').textContent = peer.displayName || peer.username || 'Contatto';
+  document.getElementById('action-sheet-sub').textContent = peer.username ? `@${peer.username}` : 'Opzioni conversazione';
+  document.getElementById('action-mark-read').hidden = !(conv.unreadCount > 0);
+  openModal('modal-chat-actions');
+}
+
+document.getElementById('action-open-chat')?.addEventListener('click', () => {
+  const id = actionMenuConvId;
+  closeModal('modal-chat-actions');
+  if (id) openConversation(id);
+});
+
+document.getElementById('action-mark-read')?.addEventListener('click', () => {
+  const id = actionMenuConvId;
+  closeModal('modal-chat-actions');
+  const conv = getConversationById(id);
+  if (!conv) return;
+  conv.unreadCount = 0;
+  rerenderSidebar();
+  realtime.send({ type: 'message:read', conversationId: id });
+  showToast('Segnata come letta.');
+});
+
+document.getElementById('action-e2ee-info')?.addEventListener('click', async () => {
+  const id = actionMenuConvId;
+  closeModal('modal-chat-actions');
+  const conv = getConversationById(id);
+  if (!conv) return;
+  const localFp = store.user?.keyFingerprint || '—';
+  const peerFp = conv.peer?.keyFingerprint || '—';
+  document.getElementById('e2ee-fp-local').textContent = `Tu: ${localFp}`;
+  document.getElementById('e2ee-fp-peer').textContent = `${conv.peer?.displayName || 'Contatto'}: ${peerFp}`;
+  document.getElementById('e2ee-safety-code').textContent = await computeSafetyCode(localFp, peerFp);
+  openModal('modal-e2ee');
+});
+
+document.getElementById('action-clear-chat')?.addEventListener('click', async () => {
+  const id = actionMenuConvId;
+  const conv = getConversationById(id);
+  closeModal('modal-chat-actions');
+  if (!conv) return;
+  const name = conv.peer?.displayName || conv.peer?.username || 'questo contatto';
+  if (!confirm(`Vuoi svuotare tutti i messaggi e gli allegati con ${name}?\nLa conversazione resterà aperta per entrambi.`)) return;
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(id)}/clear`, { method: 'POST' });
+    store.messagesByConv.set(id, []);
+    conv.lastMessage = null;
+    conv.unreadCount = 0;
+    rerenderSidebar();
+    if (store.activeConversationId === id) rerenderActiveChat(false);
+    showToast('Chat svuotata.');
+  } catch (err) {
+    showToast(err.message || 'Errore durante lo svuotamento della chat.');
+  }
+});
+
+async function performDeleteConversation(removeContact) {
+  const id = actionMenuConvId;
+  const conv = getConversationById(id);
+  closeModal('modal-chat-actions');
+  if (!conv) return;
+  const name = conv.peer?.displayName || conv.peer?.username || 'questo contatto';
+  const msg = removeContact
+    ? `Vuoi eliminare definitivamente l'intera chat e rimuovere ${name} dai contatti?\nPer scrivervi di nuovo servirà un nuovo codice invito.`
+    : `Vuoi eliminare definitivamente l'intera chat e tutta la cronologia con ${name}?`;
+  if (!confirm(msg)) return;
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(id)}?removeContact=${removeContact ? 'true' : 'false'}`, {
+      method: 'DELETE'
+    });
+    store.messagesByConv.delete(id);
+    store.conversations = store.conversations.filter((c) => c.id !== id);
+    if (store.activeConversationId === id) {
+      stopTypingNow();
+      store.activeConversationId = null;
+      document.getElementById('active-chat-container').hidden = true;
+      document.getElementById('chat-empty-state').hidden = false;
+      chatShell.classList.remove('has-active-chat');
+      sendClientViewportState();
+    }
+    rerenderSidebar();
+    showToast(removeContact ? 'Chat e contatto eliminati.' : 'Chat eliminata.');
+  } catch (err) {
+    showToast(err.message || 'Errore durante l\'eliminazione della chat.');
+  }
+}
+
+document.getElementById('action-delete-chat')?.addEventListener('click', () => performDeleteConversation(false));
+document.getElementById('action-remove-contact')?.addEventListener('click', () => performDeleteConversation(true));
+
+// Also allow long-press / right-click on peer name inside the active chat header
+const peerHeaderMeta = document.querySelector('.peer-meta');
+if (peerHeaderMeta) {
+  let headerTimer = null;
+  peerHeaderMeta.style.cursor = 'pointer';
+  peerHeaderMeta.addEventListener('pointerdown', () => {
+    if (!store.activeConversationId) return;
+    headerTimer = setTimeout(() => {
+      navigator.vibrate?.(18);
+      openChatActionMenu(store.activeConversationId);
+    }, 480);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => {
+    peerHeaderMeta.addEventListener(evt, () => {
+      if (headerTimer) {
+        clearTimeout(headerTimer);
+        headerTimer = null;
+      }
+    });
+  });
+  peerHeaderMeta.addEventListener('contextmenu', (e) => {
+    if (!store.activeConversationId) return;
+    e.preventDefault();
+    openChatActionMenu(store.activeConversationId);
+  });
+}
 
 // E2EE Info Modal
 document.getElementById('e2ee-info-btn').addEventListener('click', async () => {

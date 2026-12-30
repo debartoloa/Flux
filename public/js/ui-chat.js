@@ -124,7 +124,7 @@ export function renderWsStatus(status) {
   else text.textContent = 'Offline';
 }
 
-export function renderChatList({ filterText = '', onSelectConversation }) {
+export function renderChatList({ filterText = '', onSelectConversation, onLongPressConversation = () => {} }) {
   const listEl = document.getElementById('chat-list');
   const q = filterText.trim().toLowerCase();
 
@@ -192,7 +192,60 @@ export function renderChatList({ filterText = '', onSelectConversation }) {
   }).join('');
 
   listEl.querySelectorAll('.chat-list-item').forEach((btn) => {
-    btn.addEventListener('click', () => onSelectConversation(btn.dataset.convId));
+    const convId = btn.dataset.convId;
+    let pressTimer = null;
+    let longPressed = false;
+    let startX = 0;
+    let startY = 0;
+
+    function cancelPress() {
+      if (pressTimer) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+      btn.classList.remove('is-pressing');
+    }
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      longPressed = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      btn.classList.add('is-pressing');
+      pressTimer = setTimeout(() => {
+        pressTimer = null;
+        longPressed = true;
+        btn.classList.remove('is-pressing');
+        navigator.vibrate?.(18);
+        onLongPressConversation(convId);
+      }, 480);
+    });
+
+    btn.addEventListener('pointermove', (e) => {
+      if (!pressTimer) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+        cancelPress();
+      }
+    });
+
+    btn.addEventListener('pointerup', cancelPress);
+    btn.addEventListener('pointercancel', cancelPress);
+    btn.addEventListener('pointerleave', cancelPress);
+
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      cancelPress();
+      onLongPressConversation(convId);
+    });
+
+    btn.addEventListener('click', (e) => {
+      if (longPressed) {
+        e.preventDefault();
+        longPressed = false;
+        return;
+      }
+      onSelectConversation(convId);
+    });
   });
 }
 

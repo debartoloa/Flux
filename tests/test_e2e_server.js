@@ -288,9 +288,9 @@ try {
   // 1. Health check
   const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
-  assert.equal(health.version, '0.8.0');
+  assert.equal(health.version, '0.9.0');
   assert.equal(health.pushEnabled, true);
-  console.log('  [PASS] GET /api/health (v0.8.0, pushEnabled=true)');
+  console.log('  [PASS] GET /api/health (v0.9.0, pushEnabled=true)');
 
   // 2. Register Alice (with encrypted Key Vault), Bob, and stranger Charlie
   const aliceId = await generateEcdhIdentity();
@@ -628,6 +628,38 @@ try {
   }).then((r) => r.json());
   assert.equal(removedAvatarRes.user.avatarUrl, null);
   console.log('  [PASS] Profile avatar JPEG upload, SVG rejection (400), and removal verified');
+
+  // 12. Clear chat & Delete conversation (+ removeContact) with authorization checks
+  const strClear = await fetch(`${baseUrl}/api/conversations/${convId}/clear`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${charlieReg.token}` }
+  });
+  assert.equal(strClear.status, 403);
+
+  const clearOk = await fetch(`${baseUrl}/api/conversations/${convId}/clear`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${aliceReg.token}` }
+  });
+  assert.equal(clearOk.status, 200);
+  const afterClearMsgs = await fetch(`${baseUrl}/api/conversations/${convId}/messages`, {
+    headers: { Authorization: `Bearer ${aliceReg.token}` }
+  }).then((r) => r.json());
+  assert.equal(afterClearMsgs.messages.length, 0);
+
+  const delOk = await fetch(`${baseUrl}/api/conversations/${convId}?removeContact=true`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${aliceReg.token}` }
+  });
+  assert.equal(delOk.status, 200);
+  const afterDelConvs = await fetch(`${baseUrl}/api/conversations`, {
+    headers: { Authorization: `Bearer ${bobReg.token}` }
+  }).then((r) => r.json());
+  assert.equal(afterDelConvs.conversations.length, 0);
+  const afterDelContacts = await fetch(`${baseUrl}/api/contacts`, {
+    headers: { Authorization: `Bearer ${aliceReg.token}` }
+  }).then((r) => r.json());
+  assert.equal(afterDelContacts.contacts.length, 0);
+  console.log('  [PASS] Clear chat & delete conversation (+ removeContact) with 403 guard verified');
 
   wsAlice.close();
   wsCharlie.close();
