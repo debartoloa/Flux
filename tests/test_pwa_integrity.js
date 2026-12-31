@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { compareSemver } from '../public/js/pwa.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 
-const EXPECTED_VERSION = '0.11.0';
+const EXPECTED_VERSION = '0.11.1';
 
 function check(label, fn) {
   fn();
@@ -86,6 +87,17 @@ check('Version consistency across config.js, package.json, and server.js', () =>
 
   const srv = fs.readFileSync(path.join(ROOT, 'server', 'server.js'), 'utf8');
   assert.ok(srv.includes(`APP_VERSION = '${EXPECTED_VERSION}'`), 'server.js APP_VERSION mismatch');
+
+  const wrk = fs.readFileSync(path.join(ROOT, 'worker', 'index.js'), 'utf8');
+  assert.ok(wrk.includes(`APP_VERSION = '${EXPECTED_VERSION}'`), 'worker/index.js APP_VERSION mismatch');
+});
+
+check('compareSemver prevents false-positive PWA update prompts', () => {
+  assert.equal(compareSemver('0.11.1', '0.11.0'), 1);
+  assert.equal(compareSemver('0.10.1', '0.11.0'), -1);
+  assert.equal(compareSemver('0.11.0', '0.11.0'), 0);
+  assert.equal(compareSemver('v1.0.0', '0.11.9'), 1);
+  assert.equal(compareSemver(null, '0.11.0'), null);
 });
 
 check('All JS files pass node --check syntax validation', () => {

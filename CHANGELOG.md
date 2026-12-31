@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-31
+
+### Fixed
+- **False-Positive PWA Update Banner (`public/js/pwa.js`):** Replaced naive `!==` string comparison with strict SemVer ordering (`compareSemver(candidateVer, APP_VERSION) > 0`). When a Network-First reload already serves the newer page (`APP_VERSION`) while the previous older Service Worker controller is still active, Flux now silently triggers background SW catch-up (`SKIP_WAITING` without reload) instead of wrongly displaying *"Nuova versione disponibile!"*. The update banner now also displays the exact newer target version (`vX.Y.Z`) and auto-hides once synced.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added
