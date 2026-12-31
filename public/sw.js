@@ -1,4 +1,4 @@
-const SW_VERSION = '0.13.4';
+const SW_VERSION = '0.13.5';
 const CACHE_NAME = `flux-v${SW_VERSION}`;
 
 // Only static core assets are listed here so cache.addAll() never fails atomically.
@@ -106,14 +106,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
 
-  const isAppShell = req.mode === 'navigate'
-    || url.pathname.endsWith('.html')
-    || url.pathname.endsWith('.js')
-    || url.pathname.endsWith('.css')
-    || url.pathname === '/';
-
   event.respondWith(
-    fetch(isAppShell ? new Request(req, { cache: 'no-cache' }) : req)
+    fetch(req)
       .then((response) => {
         if (response && response.ok && response.type === 'basic') {
           const clone = response.clone();

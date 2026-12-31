@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.5] - 2026-12-31
+
+### Fixed
+- **Service Worker `new Request(req, ...)` Crash Fix (`public/sw.js`):** Reverted `new Request(req, { cache: 'no-cache' })` back to spec-safe `fetch(req)`. Constructing a `Request` from a `mode: 'navigate'` request throws a synchronous `TypeError` in Chromium/Edge, which could break CSS/page loading after Service Worker activation. Cloudflare Workers already sends `Cache-Control: public, max-age=0, must-revalidate` on all static assets.
+
 ## [0.13.4] - 2026-12-31
 
 ### Fixed

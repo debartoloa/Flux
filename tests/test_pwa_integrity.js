@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 
-const EXPECTED_VERSION = '0.13.4';
+const EXPECTED_VERSION = '0.13.5';
 
 function check(label, fn) {
   fn();
