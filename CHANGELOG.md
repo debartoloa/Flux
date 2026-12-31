@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-31
+
+### Added
+- **Voice Messages (WhatsApp / Telegram Style — `public/js/voice-recorder.js`):**
+  - Smart Mic ↔ Send composer toggle: tap the microphone when the text box is empty to open the live Liquid Glass recording bar with pulsing indicator, `MM:SS` timer (5-minute cap), real-time Web Audio amplitude waveform, Trash/Cancel, and Send button (auto-cleans mic stream on switch/lock/logout/background).
+  - Cross-platform codec priority (`audio/mp4` AAC/M4A first for universal iOS Safari + Android + Desktop playback, with Opus/WebM and OGG fallbacks).
+  - Custom Liquid Glass inline voice player in chat bubbles (`public/js/ui-chat.js`) with Play/Pause (auto-pauses other players), clickable 28-bar waveform scrubbing, elapsed/total duration, `1× / 1.5× / 2×` playback speed toggle, and `🎤 Messaggio vocale` sidebar preview.
+- **HTTP `206 Partial Content` Range Streaming (`worker/index.js`, `server/uploads.js`):** Added full byte-range streaming (`Accept-Ranges: bytes`, `Content-Range`) across Cloudflare R2, D1 chunked storage, and Node.js disk storage, plus inline `audio/*` preview headers so iOS Safari `<audio>` plays and scrubs voice notes smoothly.
+
 ## [0.14.0] - 2026-12-31
 
 ### Changed

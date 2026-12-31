@@ -49,6 +49,49 @@ function getInitials(name) {
     : parts[0].slice(0, 2).toUpperCase();
 }
 
+function parseVoiceDurationHint(filename) {
+  const m = String(filename || '').match(/vocale-(\d+)m(\d+)s/i);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function formatVoiceSec(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function buildVoiceBarHeights(seedStr, count = 28) {
+  let h = 2166136261;
+  const s = String(seedStr || 'flux');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const bars = [];
+  for (let i = 0; i < count; i++) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    const norm = ((h >>> 0) % 100) / 100;
+    // Slight natural envelope so edges taper like real speech
+    const env = 0.55 + 0.45 * Math.sin((i / (count - 1)) * Math.PI);
+    bars.push(Math.round(24 + norm * env * 74));
+  }
+  return bars;
+}
+
+let activeVoicePlayback = null;
+
+function stopActiveVoicePlayback() {
+  if (!activeVoicePlayback) return;
+  try {
+    activeVoicePlayback.audio.pause();
+  } catch { /* ignore */ }
+  activeVoicePlayback.setPlayingUi(false);
+  activeVoicePlayback = null;
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -155,7 +198,8 @@ export function renderChatList({ filterText = '', onSelectConversation, onLongPr
     } else if (lastMsg) {
       const dec = store.decryptedCache.get(lastMsg.id);
       if (lastMsg.attachment && !lastMsg.ciphertext) {
-        previewText = `📎 ${lastMsg.attachment.originalName}`;
+        const isAudio = String(lastMsg.attachment.mimeType || '').toLowerCase().startsWith('audio/');
+        previewText = isAudio ? '🎤 Messaggio vocale' : `📎 ${lastMsg.attachment.originalName}`;
       } else if (dec?.text) {
         previewText = dec.text;
       } else if (dec?.error) {
@@ -308,6 +352,31 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
             </div>
             <a class="btn-secondary btn-xs" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(att.originalName)}">Scarica</a>
           </div>`;
+      } else if (mime.startsWith('audio/')) {
+        const bars = buildVoiceBarHeights(att.id, 28);
+        const hintSec = parseVoiceDurationHint(att.originalName);
+        const initialTime = hintSec ? formatVoiceSec(hintSec) : '0:00';
+        attachmentHtml = `
+          <div class="voice-player" data-voice-url="${escapeHtml(previewUrl)}" data-voice-hint="${hintSec || 0}">
+            <button type="button" class="voice-play-btn" aria-label="Riproduci messaggio vocale">
+              <svg class="voice-icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+              <svg class="voice-icon-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" hidden>
+                <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+              </svg>
+            </button>
+            <div class="voice-wave-col">
+              <div class="voice-wave-bars" role="slider" aria-label="Avanzamento vocale" tabindex="0">
+                ${bars.map((pct, idx) => `<span class="voice-bar" data-bar-idx="${idx}" style="height:${pct}%"></span>`).join('')}
+              </div>
+              <div class="voice-meta-row">
+                <span class="voice-time-label">${escapeHtml(initialTime)}</span>
+                <button type="button" class="voice-speed-btn" title="Velocità riproduzione">1×</button>
+              </div>
+            </div>
+          </div>`;
       } else {
         const isPdf = mime === 'application/pdf';
         attachmentHtml = `
@@ -378,6 +447,96 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
         downloadUrl: el.dataset.dl,
         name: el.dataset.name
       });
+    });
+  });
+
+  // Bind custom Liquid Glass voice message players
+  const SPEEDS = [1, 1.5, 2];
+  listEl.querySelectorAll('.voice-player').forEach((playerEl) => {
+    const url = playerEl.dataset.voiceUrl;
+    const hintSec = Number(playerEl.dataset.voiceHint || 0);
+    const playBtn = playerEl.querySelector('.voice-play-btn');
+    const playIcon = playerEl.querySelector('.voice-icon-play');
+    const pauseIcon = playerEl.querySelector('.voice-icon-pause');
+    const waveEl = playerEl.querySelector('.voice-wave-bars');
+    const barEls = Array.from(playerEl.querySelectorAll('.voice-bar'));
+    const timeEl = playerEl.querySelector('.voice-time-label');
+    const speedBtn = playerEl.querySelector('.voice-speed-btn');
+
+    let audio = null;
+    let speedIdx = 0;
+
+    function setPlayingUi(isPlaying) {
+      if (playIcon) playIcon.hidden = isPlaying;
+      if (pauseIcon) pauseIcon.hidden = !isPlaying;
+      playBtn.setAttribute('aria-label', isPlaying ? 'Metti in pausa' : 'Riproduci messaggio vocale');
+    }
+
+    function updateProgressUi() {
+      if (!audio) return;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : hintSec;
+      const cur = audio.currentTime || 0;
+      const ratio = dur > 0 ? Math.min(1, cur / dur) : 0;
+      const playedCount = Math.round(ratio * barEls.length);
+      barEls.forEach((b, i) => b.classList.toggle('is-played', i < playedCount));
+      timeEl.textContent = dur > 0 ? `${formatVoiceSec(cur)} / ${formatVoiceSec(dur)}` : formatVoiceSec(cur);
+    }
+
+    function ensureAudio() {
+      if (audio) return audio;
+      audio = new Audio(url);
+      audio.preload = 'metadata';
+      audio.playbackRate = SPEEDS[speedIdx];
+      audio.addEventListener('loadedmetadata', updateProgressUi);
+      audio.addEventListener('timeupdate', updateProgressUi);
+      audio.addEventListener('ended', () => {
+        setPlayingUi(false);
+        barEls.forEach((b) => b.classList.remove('is-played'));
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : hintSec;
+        timeEl.textContent = dur > 0 ? formatVoiceSec(dur) : '0:00';
+        if (activeVoicePlayback?.audio === audio) activeVoicePlayback = null;
+      });
+      audio.addEventListener('error', () => {
+        setPlayingUi(false);
+        timeEl.textContent = 'Errore audio';
+      });
+      return audio;
+    }
+
+    playBtn.addEventListener('click', async () => {
+      const a = ensureAudio();
+      if (!a.paused) {
+        a.pause();
+        setPlayingUi(false);
+        if (activeVoicePlayback?.audio === a) activeVoicePlayback = null;
+        return;
+      }
+      stopActiveVoicePlayback();
+      activeVoicePlayback = { audio: a, setPlayingUi };
+      setPlayingUi(true);
+      try {
+        await a.play();
+      } catch {
+        setPlayingUi(false);
+        activeVoicePlayback = null;
+      }
+    });
+
+    speedBtn.addEventListener('click', () => {
+      speedIdx = (speedIdx + 1) % SPEEDS.length;
+      const rate = SPEEDS[speedIdx];
+      speedBtn.textContent = `${rate}×`;
+      if (audio) audio.playbackRate = rate;
+    });
+
+    waveEl.addEventListener('click', (e) => {
+      const a = ensureAudio();
+      const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : hintSec;
+      if (!dur) return;
+      const rect = waveEl.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      a.currentTime = ratio * dur;
+      updateProgressUi();
     });
   });
 

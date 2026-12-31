@@ -10,7 +10,8 @@ const INLINE_PREVIEW_MIME_PREFIXES = [
   'image/gif',
   'image/webp',
   'application/pdf',
-  'text/plain'
+  'text/plain',
+  'audio/'
 ];
 
 export function sanitizeFilename(rawName) {
@@ -175,16 +176,48 @@ export function handleAttachmentDownload(req, res, db, user, uploadDir, attachme
   const dispositionType = allowInline ? 'inline' : 'attachment';
   const asciiFallback = row.original_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");
   const utf8Encoded = encodeURIComponent(row.original_name);
-
-  res.writeHead(200, {
+  const baseHeaders = {
     'Content-Type': row.mime_type || 'application/octet-stream',
-    'Content-Length': stat.size,
     'Content-Disposition': `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+    'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, max-age=3600'
-  });
+  };
 
-  const stream = fs.createReadStream(fullPath);
+  const rangeHeader = req.headers.range;
+  let stream;
+  if (rangeHeader && stat.size > 0) {
+    const m = String(rangeHeader).trim().match(/^bytes=(\d*)-(\d*)$/i);
+    if (m) {
+      let start = m[1] ? Number(m[1]) : NaN;
+      let end = m[2] ? Number(m[2]) : NaN;
+      if (Number.isNaN(start)) {
+        start = Math.max(0, stat.size - end);
+        end = stat.size - 1;
+      } else if (Number.isNaN(end) || end >= stat.size) {
+        end = stat.size - 1;
+      }
+      if (start < 0 || start > end || start >= stat.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        ...baseHeaders,
+        'Content-Length': end - start + 1,
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`
+      });
+      stream = fs.createReadStream(fullPath, { start, end });
+    }
+  }
+
+  if (!stream) {
+    res.writeHead(200, {
+      ...baseHeaders,
+      'Content-Length': stat.size
+    });
+    stream = fs.createReadStream(fullPath);
+  }
   stream.on('error', () => {
     if (!res.headersSent) {
       res.writeHead(500);

@@ -33,6 +33,7 @@ import {
 import { createRealtimeClient } from './realtime.js';
 import { renderQRToCanvas } from './qr-encoder.js';
 import { buildInviteQrPayload, createQrCameraScanner, decodeQrFromImageFile, extractInviteCode } from './qr-scanner.js';
+import { createVoiceRecorder, formatDuration } from './voice-recorder.js';
 import {
   clearSession,
   getAppState,
@@ -105,6 +106,7 @@ function clearInactivityTimer() {
 function lockToCover(reason = 'manual') {
   clearInactivityTimer();
   stopInviteQrScanner();
+  cancelVoiceRecordingUi();
   revokeTempAdminSession();
   pomodoro.resetTrigger();
   realtime.disconnect();
@@ -775,6 +777,7 @@ async function openConversation(conversationId) {
   if (!conv) return;
 
   stopTypingNow();
+  cancelVoiceRecordingUi();
   store.activeConversationId = conversationId;
   chatShell.classList.add('has-active-chat');
   document.getElementById('chat-empty-state').hidden = true;
@@ -820,9 +823,23 @@ function stopTypingNow() {
 }
 
 const msgInput = document.getElementById('message-input');
+const composerRow = document.getElementById('composer-row');
+const voiceBtn = document.getElementById('voice-btn');
+const sendBtnEl = document.getElementById('send-btn');
+const voiceRecBar = document.getElementById('voice-recording-bar');
+const voiceTimerEl = document.getElementById('voice-timer');
+const voiceLiveWave = document.getElementById('voice-live-wave');
+
+function syncComposerActionButton() {
+  const hasContent = msgInput.value.trim().length > 0 || Boolean(store.pendingFile);
+  if (voiceBtn) voiceBtn.hidden = hasContent;
+  if (sendBtnEl) sendBtnEl.hidden = !hasContent;
+}
+
 msgInput.addEventListener('input', () => {
   msgInput.style.height = 'auto';
   msgInput.style.height = `${Math.min(msgInput.scrollHeight, 132)}px`;
+  syncComposerActionButton();
 
   if (!store.activeConversationId) return;
   if (!typingSent && msgInput.value.trim().length > 0) {
@@ -831,6 +848,109 @@ msgInput.addEventListener('input', () => {
   }
   if (typingIdleTimer) clearTimeout(typingIdleTimer);
   typingIdleTimer = setTimeout(stopTypingNow, 1800);
+});
+
+const voiceRecorder = createVoiceRecorder({
+  canvasEl: voiceLiveWave,
+  onTick: (sec) => {
+    if (voiceTimerEl) voiceTimerEl.textContent = formatDuration(sec);
+  },
+  onMaxReached: () => {
+    sendRecordedVoiceMessage();
+  },
+  onError: (msg) => {
+    if (voiceRecBar) voiceRecBar.hidden = true;
+    if (composerRow) composerRow.hidden = false;
+    showChatError(msg);
+  }
+});
+
+function cancelVoiceRecordingUi() {
+  if (voiceRecorder.isRecording()) {
+    voiceRecorder.cancel();
+  }
+  if (voiceRecBar) voiceRecBar.hidden = true;
+  if (composerRow) composerRow.hidden = false;
+  if (voiceTimerEl) voiceTimerEl.textContent = '0:00';
+  syncComposerActionButton();
+}
+
+async function sendRecordedVoiceMessage() {
+  if (isSending || !voiceRecorder.isRecording() || !store.activeConversationId) {
+    cancelVoiceRecordingUi();
+    return;
+  }
+  const conv = getConversationById(store.activeConversationId);
+  const voiceSendBtn = document.getElementById('voice-send-btn');
+  if (voiceSendBtn) voiceSendBtn.disabled = true;
+
+  const result = await voiceRecorder.stopAndBuildFile();
+  if (voiceRecBar) voiceRecBar.hidden = true;
+  if (composerRow) composerRow.hidden = false;
+  if (voiceTimerEl) voiceTimerEl.textContent = '0:00';
+  if (voiceSendBtn) voiceSendBtn.disabled = false;
+
+  if (!result?.file || !conv) {
+    showToast('Messaggio vocale troppo breve.');
+    return;
+  }
+  if (!realtime.isOpen()) {
+    showChatError('Connessione realtime non attiva. Impossibile inviare il vocale.');
+    return;
+  }
+
+  isSending = true;
+  hideChatError();
+  try {
+    renderUploadProgress(0, true);
+    const uploaded = await uploadAttachment(conv.id, result.file, (pct) => {
+      renderUploadProgress(pct, true);
+    });
+    renderUploadProgress(100, false);
+
+    const clientMsgId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+    realtime.send({
+      type: 'message:send',
+      conversationId: conv.id,
+      clientMsgId,
+      attachmentId: uploaded.id
+    });
+
+    if (store.settings.chatSoundsEnabled !== false) {
+      playFluxSendSound();
+    }
+  } catch (err) {
+    renderUploadProgress(0, false);
+    showChatError(err.message || 'Errore durante l\'invio del messaggio vocale.');
+  } finally {
+    isSending = false;
+    syncComposerActionButton();
+  }
+}
+
+voiceBtn?.addEventListener('click', async () => {
+  if (isSending || !store.activeConversationId) return;
+  hideChatError();
+  const ok = await voiceRecorder.start();
+  if (ok) {
+    if (composerRow) composerRow.hidden = true;
+    if (voiceRecBar) voiceRecBar.hidden = false;
+  }
+});
+
+document.getElementById('voice-cancel-btn')?.addEventListener('click', () => {
+  cancelVoiceRecordingUi();
+  showToast('Registrazione annullata.');
+});
+
+document.getElementById('voice-send-btn')?.addEventListener('click', () => {
+  sendRecordedVoiceMessage();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && voiceRecorder.isRecording()) {
+    cancelVoiceRecordingUi();
+  }
 });
 
 // ==================== SENDING MESSAGES & ATTACHMENTS ====================
@@ -892,12 +1012,14 @@ async function sendMessage() {
 
     msgInput.value = '';
     msgInput.style.height = 'auto';
+    syncComposerActionButton();
   } catch (err) {
     renderUploadProgress(0, false);
     showChatError(err.message || 'Errore durante l\'invio del messaggio.');
   } finally {
     isSending = false;
     sendBtn.disabled = false;
+    syncComposerActionButton();
   }
 }
 
@@ -917,6 +1039,7 @@ fileInput.addEventListener('change', () => {
   if (file) {
     store.pendingFile = file;
     renderPendingFile(file);
+    syncComposerActionButton();
   }
   fileInput.value = '';
 });
@@ -924,6 +1047,7 @@ fileInput.addEventListener('change', () => {
 document.getElementById('pending-file-remove').addEventListener('click', () => {
   store.pendingFile = null;
   renderPendingFile(null);
+  syncComposerActionButton();
 });
 
 const chatPane = document.getElementById('chat-pane');
@@ -953,6 +1077,7 @@ chatPane.addEventListener('drop', (e) => {
   if (file) {
     store.pendingFile = file;
     renderPendingFile(file);
+    syncComposerActionButton();
   }
 });
 
@@ -2600,6 +2725,7 @@ document.getElementById('import-keys-input').addEventListener('change', async (e
 });
 
 document.getElementById('logout-btn').addEventListener('click', async () => {
+  cancelVoiceRecordingUi();
   revokeTempAdminSession();
   if (adminDashboardView) adminDashboardView.hidden = true;
   if (sidebarAdminBtn) sidebarAdminBtn.hidden = true;

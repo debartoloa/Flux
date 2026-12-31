@@ -25,14 +25,33 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.14.0';
+const APP_VERSION = '0.15.0';
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
 const MAX_ACTIVE_INVITES = 10;
 const INLINE_PREVIEW_MIMES = new Set([
-  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain',
+  'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav'
 ]);
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !totalSize) return null;
+  const m = String(rangeHeader).trim().match(/^bytes=(\d*)-(\d*)$/i);
+  if (!m) return null;
+  let start = m[1] ? Number(m[1]) : NaN;
+  let end = m[2] ? Number(m[2]) : NaN;
+  if (Number.isNaN(start) && Number.isNaN(end)) return null;
+  if (Number.isNaN(start)) {
+    const suffix = end;
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    if (Number.isNaN(end) || end >= totalSize) end = totalSize - 1;
+  }
+  if (start < 0 || start > end || start >= totalSize) return { invalid: true };
+  return { start, end };
+}
 
 function bytesToBase64(bytes) {
   let binary = '';
@@ -919,53 +938,98 @@ export default {
 
           const mode = url.searchParams.get('mode') || 'download';
           const mimeLower = String(row.mime_type || '').toLowerCase().split(';')[0].trim();
-          const dispositionType = mode === 'preview' && INLINE_PREVIEW_MIMES.has(mimeLower) ? 'inline' : 'attachment';
+          const allowInline = mode === 'preview' && (INLINE_PREVIEW_MIMES.has(mimeLower) || mimeLower.startsWith('audio/'));
+          const dispositionType = allowInline ? 'inline' : 'attachment';
           const asciiFallback = row.original_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");
           const utf8Encoded = encodeURIComponent(row.original_name);
-          const responseHeaders = {
+          const totalSize = Number(row.size_bytes || 0);
+          const parsedRange = parseByteRange(request.headers.get('Range'), totalSize);
+
+          if (parsedRange?.invalid) {
+            return new Response(null, {
+              status: 416,
+              headers: { 'Content-Range': `bytes */${totalSize}` }
+            });
+          }
+
+          const baseHeaders = {
             'Content-Type': row.mime_type || 'application/octet-stream',
-            'Content-Length': String(row.size_bytes),
             'Content-Disposition': `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+            'Accept-Ranges': 'bytes',
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, max-age=3600'
           };
 
           if (env.ATTACHMENTS) {
-            const obj = await env.ATTACHMENTS.get(row.stored_name);
-            if (obj) {
-              return new Response(obj.body, { status: 200, headers: responseHeaders });
+            if (parsedRange) {
+              const length = parsedRange.end - parsedRange.start + 1;
+              const obj = await env.ATTACHMENTS.get(row.stored_name, {
+                range: { offset: parsedRange.start, length }
+              });
+              if (obj) {
+                return new Response(obj.body, {
+                  status: 206,
+                  headers: {
+                    ...baseHeaders,
+                    'Content-Length': String(length),
+                    'Content-Range': `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`
+                  }
+                });
+              }
+            } else {
+              const obj = await env.ATTACHMENTS.get(row.stored_name);
+              if (obj) {
+                return new Response(obj.body, {
+                  status: 200,
+                  headers: { ...baseHeaders, 'Content-Length': String(totalSize) }
+                });
+              }
             }
           }
 
-          // Stream from D1 attachment_chunks in small batches to keep Worker memory low
+          // Stream from D1 attachment_chunks (with HTTP 206 Range support for iOS Safari audio!)
+          const rangeStart = parsedRange ? parsedRange.start : 0;
+          const rangeEnd = parsedRange ? parsedRange.end : Math.max(0, totalSize - 1);
+          const startChunkIdx = Math.floor(rangeStart / D1_CHUNK_BYTES);
+          const endChunkIdx = Math.floor(rangeEnd / D1_CHUNK_BYTES);
+
           const firstChunk = await env.DB.prepare(
-            'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index = 0'
-          ).bind(attachmentId).first();
+            'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index = ?'
+          ).bind(attachmentId, startChunkIdx).first();
           if (!firstChunk) {
             return jsonResponse(404, { error: 'Attachment binary data not found.' });
           }
 
           const db = env.DB;
-          let nextIndex = 0;
+          let nextIndex = startChunkIdx;
           const stream = new ReadableStream({
             async pull(controller) {
               try {
-                if (nextIndex === 0) {
-                  controller.enqueue(base64ToBytes(firstChunk.data_b64));
-                  nextIndex = 1;
-                  return;
-                }
-                const res = await db.prepare(
-                  'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index >= ? ORDER BY chunk_index ASC LIMIT 4'
-                ).bind(attachmentId, nextIndex).all();
-                const rows = res.results || [];
-                if (rows.length === 0) {
+                if (nextIndex > endChunkIdx) {
                   controller.close();
                   return;
                 }
-                for (const c of rows) {
-                  controller.enqueue(base64ToBytes(c.data_b64));
+                const batch = nextIndex === startChunkIdx
+                  ? [firstChunk]
+                  : ((await db.prepare(
+                      'SELECT chunk_index, data_b64 FROM attachment_chunks WHERE attachment_id = ? AND chunk_index >= ? AND chunk_index <= ? ORDER BY chunk_index ASC LIMIT 4'
+                    ).bind(attachmentId, nextIndex, endChunkIdx).all()).results || []);
+                if (batch.length === 0) {
+                  controller.close();
+                  return;
+                }
+                for (const c of batch) {
+                  const bytes = base64ToBytes(c.data_b64);
+                  const chunkOffset = c.chunk_index * D1_CHUNK_BYTES;
+                  const sliceFrom = Math.max(0, rangeStart - chunkOffset);
+                  const sliceTo = Math.min(bytes.length, rangeEnd - chunkOffset + 1);
+                  if (sliceTo > sliceFrom) {
+                    controller.enqueue(bytes.subarray(sliceFrom, sliceTo));
+                  }
                   nextIndex = c.chunk_index + 1;
+                }
+                if (nextIndex > endChunkIdx) {
+                  controller.close();
                 }
               } catch (streamErr) {
                 controller.error(streamErr);
@@ -973,7 +1037,21 @@ export default {
             }
           });
 
-          return new Response(stream, { status: 200, headers: responseHeaders });
+          if (parsedRange) {
+            return new Response(stream, {
+              status: 206,
+              headers: {
+                ...baseHeaders,
+                'Content-Length': String(rangeEnd - rangeStart + 1),
+                'Content-Range': `bytes ${rangeStart}-${rangeEnd}/${totalSize}`
+              }
+            });
+          }
+
+          return new Response(stream, {
+            status: 200,
+            headers: { ...baseHeaders, 'Content-Length': String(totalSize) }
+          });
         }
 
         // ==================== SUPERADMIN TECHNICAL ENDPOINTS ====================

@@ -1,4 +1,4 @@
-# Flux (`v0.14.0`)
+# Flux (`v0.15.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes and 7 curated high-resolution JPEG wallpapers (plus **Aurora Pura**) with optional 10%-step color-graded theme tint overlay in Settings.
 
@@ -38,8 +38,8 @@ The entire project runs with **zero external npm dependencies** and **zero front
   - 1 gray tick: `sent` (persisted on server)
   - 2 gray ticks: `delivered` (pushed to recipient device)
   - 2 cyan ticks: `read` (opened in active chat, with timestamp details on click)
-- **Unencrypted Attachments:**
-  - Any file format supported via file picker or drag & drop.
+- **Unencrypted Attachments & Voice Messages (WhatsApp / Telegram Style):**
+  - Any file format supported via file picker or drag & drop, plus native **Voice Messages** (`public/js/voice-recorder.js`) with live microphone amplitude waveform, automatic `audio/mp4` (AAC/M4A) cross-platform codec priority (fallback WebM/OGG), custom Liquid Glass inline waveform player with click-to-seek and `1× / 1.5× / 2×` speed toggle, and full **HTTP `206 Partial Content` Range streaming** for reliable iOS Safari playback.
   - Uploaded and downloaded directly in plaintext for fast streaming, inline image lightbox preview, inline PDF preview, upload progress bar, and original filename/size preservation.
 - **PWA & Background Stealth Web Push (VAPID RFC 8292):**
   - Installable on desktop and mobile (`manifest.json` with neutral timer icon, inline base64 `apple-touch-icon`, Network-First Service Worker, and in-app update banner).

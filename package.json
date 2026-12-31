@@ -1,6 +1,6 @@
 {
   "name": "flux-pwa",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Stealth 1:1 E2EE messaging PWA disguised as a Pomodoro focus timer",
   "private": true,
   "type": "module",
