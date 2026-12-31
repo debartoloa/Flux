@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-31
+
+### Fixed
+- **Reliable Auto-Update on Edge & Throttled SWs (`public/js/pwa.js`):** Attached `statechange` listeners to already-`installing` Service Workers and added an authoritative `GET /api/health` (`cache: 'no-store'`) SemVer comparison fallback alongside `reg.waiting` / `controller`. Clicking **Aggiorna ora** now also clears stale caches if the server is ahead of a delayed Service Worker before reloading.
+
 ## [0.13.0] - 2026-12-31
 
 ### Changed
