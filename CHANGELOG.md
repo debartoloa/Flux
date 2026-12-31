@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-31
+
+### Changed
+- **Full-Size Central Super Technical Workspace (`#admin-dashboard-view`):** Moved the Super Technical Panel out of the Settings modal directly into the main central chat pane (`#chat-pane`). Whenever a `SUPERADMIN` logs in—or when a user temporarily elevates via the reusable technical code + Super Password—the central area immediately displays the full 2-column Technical Dashboard (live DB stats, User Management, Database Conversations cleanup, Custom Multi-Use Code, and Super Password Rotation), with a dedicated amber **Pannello Super Tecnico** button in the sidebar to switch back anytime.
+
 ## [0.12.0] - 2026-12-31
 
 ### Added

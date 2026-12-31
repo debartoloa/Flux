@@ -744,6 +744,10 @@ async function bootstrapChatSession() {
     }
     await loadConversations();
     await consumePendingQrInvite();
+    syncAdminSidebarButton();
+    if (store.user?.role === 'SUPERADMIN') {
+      await openAdminDashboard();
+    }
     if (store.settings.discreetNotifications) {
       syncExistingPushSubscription(apiRequest);
     }
@@ -769,6 +773,7 @@ async function openConversation(conversationId) {
   store.activeConversationId = conversationId;
   chatShell.classList.add('has-active-chat');
   document.getElementById('chat-empty-state').hidden = true;
+  if (adminDashboardView) adminDashboardView.hidden = true;
   document.getElementById('active-chat-container').hidden = false;
   document.getElementById('messages-loading').hidden = false;
   hideChatError();
@@ -966,14 +971,12 @@ function openModal(id) {
 
 function closeModal(id) {
   if (id === 'modal-new-chat') stopInviteQrScanner();
-  if (id === 'modal-settings') revokeTempAdminSession();
   const el = document.getElementById(id);
   if (el) el.hidden = true;
 }
 
 function closeAllModals() {
   stopInviteQrScanner();
-  revokeTempAdminSession();
   document.querySelectorAll('.modal-backdrop').forEach((m) => {
     m.hidden = true;
   });
@@ -986,7 +989,6 @@ document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
       if (backdrop.id === 'modal-new-chat') stopInviteQrScanner();
-      if (backdrop.id === 'modal-settings') revokeTempAdminSession();
       backdrop.hidden = true;
     }
   });
@@ -1948,7 +1950,6 @@ document.getElementById('avatar-remove-btn')?.addEventListener('click', async ()
 document.getElementById('me-avatar')?.addEventListener('click', () => {
   syncSettingsUi();
   document.getElementById('settings-profile-msg').hidden = true;
-  refreshSuperAdminPanel();
   openModal('modal-settings');
 });
 
@@ -1966,13 +1967,14 @@ document.getElementById('peer-avatar')?.addEventListener('click', () => {
 document.getElementById('open-settings-btn').addEventListener('click', () => {
   syncSettingsUi();
   document.getElementById('settings-profile-msg').hidden = true;
-  refreshSuperAdminPanel();
   openModal('modal-settings');
 });
 
-// ==================== SUPERADMIN TECHNICAL PANEL & TEMPORARY ELEVATION ====================
-const superAdminSection = document.getElementById('settings-superadmin-section');
+// ==================== SUPERADMIN CENTRAL WORKSPACE & TEMPORARY ELEVATION ====================
+const adminDashboardView = document.getElementById('admin-dashboard-view');
 const adminTempBanner = document.getElementById('admin-temp-banner');
+const adminExitTempBtn = document.getElementById('admin-exit-temp-btn');
+const sidebarAdminBtn = document.getElementById('sidebar-admin-btn');
 let tempAdminToken = null;
 let tempAdminUserId = null;
 let pendingSuperAuthCode = '';
@@ -1985,6 +1987,12 @@ function getEffectiveAdminUserId() {
   return tempAdminUserId || store.user?.id || null;
 }
 
+function syncAdminSidebarButton() {
+  if (sidebarAdminBtn) {
+    sidebarAdminBtn.hidden = !isSuperAdminActive();
+  }
+}
+
 function adminApiRequest(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (tempAdminToken) {
@@ -1993,20 +2001,57 @@ function adminApiRequest(path, options = {}) {
   return apiRequest(path, { ...options, headers });
 }
 
+async function openAdminDashboard() {
+  if (!adminDashboardView || !isSuperAdminActive()) return;
+  stopTypingNow();
+  store.activeConversationId = null;
+  rerenderSidebar();
+  chatShell.classList.add('has-active-chat');
+  document.getElementById('chat-empty-state').hidden = true;
+  document.getElementById('active-chat-container').hidden = true;
+  adminDashboardView.hidden = false;
+
+  const isTemp = Boolean(tempAdminToken) && store.user?.role !== 'SUPERADMIN';
+  if (adminTempBanner) adminTempBanner.hidden = !isTemp;
+  if (adminExitTempBtn) adminExitTempBtn.hidden = !isTemp;
+  syncAdminSidebarButton();
+  await loadAdminUsers();
+}
+
+function closeAdminDashboard() {
+  if (adminDashboardView) adminDashboardView.hidden = true;
+  if (store.activeConversationId) {
+    document.getElementById('active-chat-container').hidden = false;
+  } else {
+    document.getElementById('chat-empty-state').hidden = false;
+    chatShell.classList.remove('has-active-chat');
+  }
+}
+
 function revokeTempAdminSession() {
   if (!tempAdminToken) return;
   const tok = tempAdminToken;
   tempAdminToken = null;
   tempAdminUserId = null;
   if (adminTempBanner) adminTempBanner.hidden = true;
-  if (superAdminSection && store.user?.role !== 'SUPERADMIN') {
-    superAdminSection.hidden = true;
+  if (adminExitTempBtn) adminExitTempBtn.hidden = true;
+  syncAdminSidebarButton();
+  if (store.user?.role !== 'SUPERADMIN') {
+    closeAdminDashboard();
   }
   apiRequest('/api/auth/logout', {
     method: 'POST',
     headers: { Authorization: `Bearer ${tok}` }
   }).catch(() => {});
 }
+
+sidebarAdminBtn?.addEventListener('click', () => {
+  openAdminDashboard();
+});
+
+document.getElementById('admin-mobile-back-btn')?.addEventListener('click', () => {
+  chatShell.classList.remove('has-active-chat');
+});
 
 function openSuperAuthModal(code) {
   pendingSuperAuthCode = code;
@@ -2043,12 +2088,8 @@ document.getElementById('super-auth-form')?.addEventListener('submit', async (e)
     tempAdminUserId = res.adminUser?.id || null;
     pwInput.value = '';
     closeModal('modal-super-auth');
-    syncSettingsUi();
-    document.getElementById('settings-profile-msg').hidden = true;
-    openModal('modal-settings');
-    await refreshSuperAdminPanel();
-    superAdminSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    showToast('Pannello Super Tecnico sbloccato temporaneamente.');
+    await openAdminDashboard();
+    showToast('Pannello Super Tecnico aperto al centro.');
   } catch (err) {
     errEl.textContent = err.message || 'Super Password non valida.';
     errEl.hidden = false;
@@ -2058,7 +2099,7 @@ document.getElementById('super-auth-form')?.addEventListener('submit', async (e)
   }
 });
 
-document.getElementById('admin-exit-temp-btn')?.addEventListener('click', () => {
+adminExitTempBtn?.addEventListener('click', () => {
   revokeTempAdminSession();
   showToast('Sessione Super Tecnico chiusa.');
 });
@@ -2250,18 +2291,6 @@ async function loadAdminUsers() {
     errEl.textContent = err.message || 'Impossibile caricare i dati del database.';
     errEl.hidden = false;
     listEl.innerHTML = '';
-  }
-}
-
-async function refreshSuperAdminPanel() {
-  if (!superAdminSection) return;
-  const active = isSuperAdminActive();
-  superAdminSection.hidden = !active;
-  if (adminTempBanner) {
-    adminTempBanner.hidden = !(Boolean(tempAdminToken) && store.user?.role !== 'SUPERADMIN');
-  }
-  if (active) {
-    await loadAdminUsers();
   }
 }
 
@@ -2508,6 +2537,9 @@ document.getElementById('import-keys-input').addEventListener('change', async (e
 });
 
 document.getElementById('logout-btn').addEventListener('click', async () => {
+  revokeTempAdminSession();
+  if (adminDashboardView) adminDashboardView.hidden = true;
+  if (sidebarAdminBtn) sidebarAdminBtn.hidden = true;
   try {
     await unsubscribeDevicePush(apiRequest, false);
   } catch {
