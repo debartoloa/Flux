@@ -25,7 +25,7 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.11.1';
+const APP_VERSION = '0.12.0';
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
@@ -550,6 +550,20 @@ export default {
             return jsonResponse(400, { error: 'Non puoi riscattare un codice invito generato da te.' });
           }
 
+          const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(invite.creator_id).first();
+          if (!peerRow) {
+            return jsonResponse(404, { error: 'Account creatore non più disponibile.' });
+          }
+
+          // Reusable invite owned by SUPERADMIN triggers temporary Super Password elevation modal
+          if (isReusable && peerRow.role === 'SUPERADMIN') {
+            return jsonResponse(200, {
+              requiresSuperAuth: true,
+              adminUsername: peerRow.username,
+              adminDisplayName: peerRow.display_name || 'Super Tecnico'
+            });
+          }
+
           if (isReusable) {
             await env.DB.prepare(`
               UPDATE invites SET used_by = ?, used_at = ?, use_count = COALESCE(use_count, 0) + 1
@@ -565,11 +579,6 @@ export default {
             if (!claim.meta?.changes) {
               return jsonResponse(409, { error: 'Questo codice invito è già stato utilizzato.' });
             }
-          }
-
-          const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(invite.creator_id).first();
-          if (!peerRow) {
-            return jsonResponse(404, { error: 'Account creatore non più disponibile.' });
           }
 
           const [userA, userB] = [user.id, peerRow.id].sort();
@@ -969,11 +978,79 @@ export default {
 
         // ==================== SUPERADMIN TECHNICAL ENDPOINTS ====================
         if (pathname.startsWith('/api/admin/')) {
+          // POST /api/admin/elevate (temporary 30-min SUPERADMIN session from any logged-in account)
+          if (method === 'POST' && pathname === '/api/admin/elevate') {
+            const body = await readJson(request);
+            const normalized = normalizeInviteCode(body?.code);
+            const password = String(body?.password || '');
+            if (normalized.length < 8 || !password) {
+              return jsonResponse(400, { error: 'Codice tecnico e Super Password obbligatori.' });
+            }
+
+            const now = Date.now();
+            const lockKey = `elevate:${user.id}`;
+            const lockRow = await env.DB.prepare(
+              'SELECT fails, locked_until FROM admin_lockouts WHERE key = ?'
+            ).bind(lockKey).first();
+
+            if (lockRow && Number(lockRow.locked_until || 0) > now) {
+              const mins = Math.max(1, Math.ceil((Number(lockRow.locked_until) - now) / 60000));
+              return jsonResponse(429, { error: `Troppi tentativi falliti. Riprova tra ${mins} min.` });
+            }
+
+            const codeHash = await sha256Hex(`flux-invite:${normalized}`);
+            const invite = await env.DB.prepare(
+              'SELECT * FROM invites WHERE code_hash = ? AND reusable = 1 AND revoked_at IS NULL AND expires_at > ?'
+            ).bind(codeHash, now).first();
+
+            const adminRow = invite
+              ? await env.DB.prepare("SELECT * FROM users WHERE id = ? AND role = 'SUPERADMIN'").bind(invite.creator_id).first()
+              : null;
+
+            const validPw = adminRow
+              ? await verifyPassword(password, adminRow.password_salt, adminRow.password_hash)
+              : false;
+
+            if (!adminRow || !validPw) {
+              const nextFails = Number(lockRow?.fails || 0) + 1;
+              const lockedUntil = nextFails >= 5 ? now + 5 * 60 * 1000 : 0;
+              await env.DB.prepare(`
+                INSERT INTO admin_lockouts (key, fails, locked_until, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET fails = ?, locked_until = ?, updated_at = ?
+              `).bind(lockKey, nextFails, lockedUntil, now, nextFails, lockedUntil, now).run();
+
+              if (lockedUntil > now) {
+                return jsonResponse(429, { error: 'Troppi tentativi falliti: accesso tecnico bloccato per 5 minuti.' });
+              }
+              return jsonResponse(401, { error: `Super Password Tecnica non valida (${5 - nextFails} tentativi rimasti).` });
+            }
+
+            // Reset lockout & increment invite use_count
+            await env.DB.prepare('DELETE FROM admin_lockouts WHERE key = ?').bind(lockKey).run();
+            await env.DB.prepare(
+              'UPDATE invites SET used_by = ?, used_at = ?, use_count = COALESCE(use_count, 0) + 1 WHERE id = ?'
+            ).bind(user.id, now, invite.id).run();
+
+            const tempSession = await createSession(env.DB, adminRow.id, 30 * 60 * 1000);
+            return jsonResponse(200, {
+              ok: true,
+              adminToken: tempSession.token,
+              expiresAt: tempSession.expiresAt,
+              adminUser: {
+                id: adminRow.id,
+                username: adminRow.username,
+                displayName: adminRow.display_name || 'Super Tecnico',
+                role: 'SUPERADMIN'
+              }
+            });
+          }
+
           if (user.role !== 'SUPERADMIN') {
             return jsonResponse(403, { error: 'Accesso riservato al Super Tecnico.' });
           }
 
-          // GET /api/admin/users
+          // GET /api/admin/users (users + conversations + full live DB stats)
           if (method === 'GET' && pathname === '/api/admin/users') {
             const now = Date.now();
             const usersRes = await env.DB.prepare(`
@@ -985,8 +1062,21 @@ export default {
               FROM users u
               ORDER BY CASE WHEN u.role = 'SUPERADMIN' THEN 0 ELSE 1 END, u.created_at DESC
             `).bind(now).all();
-            const convCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM conversations').first();
+            const convsRes = await env.DB.prepare(`
+              SELECT
+                c.id, c.updated_at, c.created_at,
+                ua.username AS user_a_username, ua.display_name AS user_a_name,
+                ub.username AS user_b_username, ub.display_name AS user_b_name,
+                (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS msg_count
+              FROM conversations c
+              JOIN users ua ON ua.id = c.user_a_id
+              JOIN users ub ON ub.id = c.user_b_id
+              ORDER BY c.updated_at DESC
+              LIMIT 50
+            `).all();
             const msgCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM messages').first();
+            const attStats = await env.DB.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments').first();
+            const pushCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM push_subscriptions').first();
 
             return jsonResponse(200, {
               users: (usersRes.results || []).map((r) => ({
@@ -1000,12 +1090,66 @@ export default {
                 activeSessions: Number(r.active_sessions || 0),
                 pushDevices: Number(r.push_devices || 0)
               })),
+              conversations: (convsRes.results || []).map((c) => ({
+                id: c.id,
+                userA: c.user_a_name || c.user_a_username,
+                userB: c.user_b_name || c.user_b_username,
+                messageCount: Number(c.msg_count || 0),
+                updatedAt: c.updated_at
+              })),
               stats: {
                 totalUsers: (usersRes.results || []).length,
-                totalConversations: Number(convCnt?.cnt || 0),
-                totalMessages: Number(msgCnt?.cnt || 0)
+                totalConversations: (convsRes.results || []).length,
+                totalMessages: Number(msgCnt?.cnt || 0),
+                totalAttachments: Number(attStats?.cnt || 0),
+                totalAttachmentBytes: Number(attStats?.bytes || 0),
+                totalPushDevices: Number(pushCnt?.cnt || 0)
               }
             });
+          }
+
+          // POST /api/admin/conversations/:id/clear
+          const adminClearConv = pathname.match(/^\/api\/admin\/conversations\/([^/]+)\/clear$/);
+          if (method === 'POST' && adminClearConv) {
+            const convId = decodeURIComponent(adminClearConv[1]);
+            const conv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(convId).first();
+            if (!conv) return jsonResponse(404, { error: 'Conversazione non trovata.' });
+            if (env.ATTACHMENTS) {
+              const atts = await env.DB.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').bind(convId).all();
+              for (const row of (atts.results || [])) {
+                if (row.stored_name) await env.ATTACHMENTS.delete(row.stored_name).catch(() => {});
+              }
+            }
+            await env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?').bind(convId).run();
+            await env.DB.prepare('DELETE FROM attachments WHERE conversation_id = ?').bind(convId).run();
+            await env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').bind(Date.now(), convId).run();
+            try {
+              const stub = env.REALTIME.getByName('flux-global-hub');
+              await stub.notifyConversationEvent('conversation:cleared', convId, [conv.user_a_id, conv.user_b_id], {});
+            } catch { /* non-blocking */ }
+            return jsonResponse(200, { ok: true });
+          }
+
+          // DELETE /api/admin/conversations/:id
+          const adminDelConv = pathname.match(/^\/api\/admin\/conversations\/([^/]+)$/);
+          if (method === 'DELETE' && adminDelConv) {
+            const convId = decodeURIComponent(adminDelConv[1]);
+            const conv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(convId).first();
+            if (!conv) return jsonResponse(404, { error: 'Conversazione non trovata.' });
+            if (env.ATTACHMENTS) {
+              const atts = await env.DB.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').bind(convId).all();
+              for (const row of (atts.results || [])) {
+                if (row.stored_name) await env.ATTACHMENTS.delete(row.stored_name).catch(() => {});
+              }
+            }
+            await env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?').bind(convId).run();
+            await env.DB.prepare('DELETE FROM attachments WHERE conversation_id = ?').bind(convId).run();
+            await env.DB.prepare('DELETE FROM conversations WHERE id = ?').bind(convId).run();
+            try {
+              const stub = env.REALTIME.getByName('flux-global-hub');
+              await stub.notifyConversationEvent('conversation:deleted', convId, [conv.user_a_id, conv.user_b_id], { removeContact: false });
+            } catch { /* non-blocking */ }
+            return jsonResponse(200, { ok: true });
           }
 
           // POST /api/admin/users/:id/reset-password

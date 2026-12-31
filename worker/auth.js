@@ -76,11 +76,11 @@ export async function verifyPassword(password, saltHex, expectedHashHex) {
   return timingSafeEqualHex(derivedHex, expectedHashHex);
 }
 
-export async function createSession(db, userId) {
+export async function createSession(db, userId, ttlMs = SESSION_TTL_MS) {
   const token = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const tokenHash = await sha256Hex(token);
   const now = Date.now();
-  const expiresAt = now + SESSION_TTL_MS;
+  const expiresAt = now + ttlMs;
 
   await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run();
   await db.prepare(

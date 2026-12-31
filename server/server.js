@@ -34,7 +34,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.11.1';
+const APP_VERSION = '0.12.0';
 const MAX_ACTIVE_INVITES = 10;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -668,6 +668,21 @@ export function createFluxServer(options = {}) {
             return;
           }
 
+          const peerRow = db.prepare('SELECT * FROM users WHERE id = ?').get(invite.creator_id);
+          if (!peerRow) {
+            sendJson(res, 404, { error: 'Account creatore non più disponibile.' });
+            return;
+          }
+
+          if (isReusable && peerRow.role === 'SUPERADMIN') {
+            sendJson(res, 200, {
+              requiresSuperAuth: true,
+              adminUsername: peerRow.username,
+              adminDisplayName: peerRow.display_name || 'Super Tecnico'
+            });
+            return;
+          }
+
           if (isReusable) {
             db.prepare(`
               UPDATE invites SET used_by = ?, used_at = ?, use_count = COALESCE(use_count, 0) + 1
@@ -683,12 +698,6 @@ export function createFluxServer(options = {}) {
               sendJson(res, 409, { error: 'Questo codice invito è già stato utilizzato.' });
               return;
             }
-          }
-
-          const peerRow = db.prepare('SELECT * FROM users WHERE id = ?').get(invite.creator_id);
-          if (!peerRow) {
-            sendJson(res, 404, { error: 'Account creatore non più disponibile.' });
-            return;
           }
 
           const [userA, userB] = [user.id, peerRow.id].sort();
@@ -937,6 +946,62 @@ export function createFluxServer(options = {}) {
 
         // ==================== SUPERADMIN TECHNICAL ENDPOINTS ====================
         if (pathname.startsWith('/api/admin/')) {
+          if (method === 'POST' && pathname === '/api/admin/elevate') {
+            const body = await readJsonBody(req);
+            const normalized = normalizeInviteCode(body.code);
+            const password = String(body.password || '');
+            if (normalized.length < 8 || !password) {
+              sendJson(res, 400, { error: 'Codice tecnico e Super Password obbligatori.' });
+              return;
+            }
+            const now = Date.now();
+            const lockKey = `elevate:${user.id}`;
+            const lockRow = db.prepare('SELECT fails, locked_until FROM admin_lockouts WHERE key = ?').get(lockKey);
+            if (lockRow && Number(lockRow.locked_until || 0) > now) {
+              const mins = Math.max(1, Math.ceil((Number(lockRow.locked_until) - now) / 60000));
+              sendJson(res, 429, { error: `Troppi tentativi falliti. Riprova tra ${mins} min.` });
+              return;
+            }
+
+            const codeHash = hashToken(`flux-invite:${normalized}`);
+            const invite = db.prepare(
+              'SELECT * FROM invites WHERE code_hash = ? AND reusable = 1 AND revoked_at IS NULL AND expires_at > ?'
+            ).get(codeHash, now);
+            const adminRow = invite
+              ? db.prepare("SELECT * FROM users WHERE id = ? AND role = 'SUPERADMIN'").get(invite.creator_id)
+              : null;
+            const validPw = adminRow
+              ? verifyPassword(password, adminRow.password_salt, adminRow.password_hash)
+              : false;
+
+            if (!adminRow || !validPw) {
+              const nextFails = Number(lockRow?.fails || 0) + 1;
+              const lockedUntil = nextFails >= 5 ? now + 5 * 60 * 1000 : 0;
+              db.prepare(`
+                INSERT INTO admin_lockouts (key, fails, locked_until, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET fails = ?, locked_until = ?, updated_at = ?
+              `).run(lockKey, nextFails, lockedUntil, now, nextFails, lockedUntil, now);
+              if (lockedUntil > now) {
+                sendJson(res, 429, { error: 'Troppi tentativi falliti: accesso tecnico bloccato per 5 minuti.' });
+              } else {
+                sendJson(res, 401, { error: `Super Password Tecnica non valida (${5 - nextFails} tentativi rimasti).` });
+              }
+              return;
+            }
+
+            db.prepare('DELETE FROM admin_lockouts WHERE key = ?').run(lockKey);
+            db.prepare('UPDATE invites SET used_by = ?, used_at = ?, use_count = COALESCE(use_count, 0) + 1 WHERE id = ?').run(user.id, now, invite.id);
+            const tempSession = createSession(db, adminRow.id, 30 * 60 * 1000);
+            sendJson(res, 200, {
+              ok: true,
+              adminToken: tempSession.token,
+              expiresAt: tempSession.expiresAt,
+              adminUser: { id: adminRow.id, username: adminRow.username, displayName: adminRow.display_name || 'Super Tecnico', role: 'SUPERADMIN' }
+            });
+            return;
+          }
+
           if (user.role !== 'SUPERADMIN') {
             sendJson(res, 403, { error: 'Accesso riservato al Super Tecnico.' });
             return;
@@ -953,8 +1018,21 @@ export function createFluxServer(options = {}) {
               FROM users u
               ORDER BY CASE WHEN u.role = 'SUPERADMIN' THEN 0 ELSE 1 END, u.created_at DESC
             `).all(now);
-            const convCnt = db.prepare('SELECT COUNT(*) AS cnt FROM conversations').get();
+            const convRows = db.prepare(`
+              SELECT
+                c.id, c.updated_at,
+                ua.username AS user_a_username, ua.display_name AS user_a_name,
+                ub.username AS user_b_username, ub.display_name AS user_b_name,
+                (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS msg_count
+              FROM conversations c
+              JOIN users ua ON ua.id = c.user_a_id
+              JOIN users ub ON ub.id = c.user_b_id
+              ORDER BY c.updated_at DESC
+              LIMIT 50
+            `).all();
             const msgCnt = db.prepare('SELECT COUNT(*) AS cnt FROM messages').get();
+            const attStats = db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments').get();
+            const pushCnt = db.prepare('SELECT COUNT(*) AS cnt FROM push_subscriptions').get();
 
             sendJson(res, 200, {
               users: rows.map((r) => ({
@@ -968,12 +1046,58 @@ export function createFluxServer(options = {}) {
                 activeSessions: Number(r.active_sessions || 0),
                 pushDevices: Number(r.push_devices || 0)
               })),
+              conversations: convRows.map((c) => ({
+                id: c.id,
+                userA: c.user_a_name || c.user_a_username,
+                userB: c.user_b_name || c.user_b_username,
+                messageCount: Number(c.msg_count || 0),
+                updatedAt: c.updated_at
+              })),
               stats: {
                 totalUsers: rows.length,
-                totalConversations: Number(convCnt?.cnt || 0),
-                totalMessages: Number(msgCnt?.cnt || 0)
+                totalConversations: convRows.length,
+                totalMessages: Number(msgCnt?.cnt || 0),
+                totalAttachments: Number(attStats?.cnt || 0),
+                totalAttachmentBytes: Number(attStats?.bytes || 0),
+                totalPushDevices: Number(pushCnt?.cnt || 0)
               }
             });
+            return;
+          }
+
+          const adminClearConv = pathname.match(/^\/api\/admin\/conversations\/([^/]+)\/clear$/);
+          if (method === 'POST' && adminClearConv) {
+            const convId = decodeURIComponent(adminClearConv[1]);
+            const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(convId);
+            if (!conv) { sendJson(res, 404, { error: 'Conversazione non trovata.' }); return; }
+            const atts = db.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').all(convId);
+            for (const row of atts) {
+              const p = path.join(uploadDir, row.stored_name);
+              if (fs.existsSync(p)) fs.unlink(p, () => {});
+            }
+            db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(convId);
+            db.prepare('DELETE FROM attachments WHERE conversation_id = ?').run(convId);
+            db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(Date.now(), convId);
+            hub.notifyConversationEvent('conversation:cleared', convId, [conv.user_a_id, conv.user_b_id], {});
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+
+          const adminDelConv = pathname.match(/^\/api\/admin\/conversations\/([^/]+)$/);
+          if (method === 'DELETE' && adminDelConv) {
+            const convId = decodeURIComponent(adminDelConv[1]);
+            const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(convId);
+            if (!conv) { sendJson(res, 404, { error: 'Conversazione non trovata.' }); return; }
+            const atts = db.prepare('SELECT stored_name FROM attachments WHERE conversation_id = ?').all(convId);
+            for (const row of atts) {
+              const p = path.join(uploadDir, row.stored_name);
+              if (fs.existsSync(p)) fs.unlink(p, () => {});
+            }
+            db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(convId);
+            db.prepare('DELETE FROM attachments WHERE conversation_id = ?').run(convId);
+            db.prepare('DELETE FROM conversations WHERE id = ?').run(convId);
+            hub.notifyConversationEvent('conversation:deleted', convId, [conv.user_a_id, conv.user_b_id], { removeContact: false });
+            sendJson(res, 200, { ok: true });
             return;
           }
 

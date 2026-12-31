@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-31
+
+### Added
+- **Temporary Super Password Elevation (`POST /api/admin/elevate`):** Entering the reusable Super Technical invite code (e.g. `FLUX-0000-0000-0000`) from any logged-in account now opens a dedicated **Super Password Tecnica** challenge modal instead of creating an empty chat. Upon verification (protected by persistent 5-attempt / 5-minute D1 brute-force lockout in `admin_lockouts`), it issues a short-lived 30-minute in-memory `SUPERADMIN` session that opens the Technical Panel directly over the live database **without logging out of the current user account**, and auto-revokes on panel close or quick lock.
+- **Full Live Database Control in Technical Panel:** Added live attachments/push counters and a full database conversations list with **Svuota** (`POST /api/admin/conversations/:id/clear`) and **Elimina chat** (`DELETE /api/admin/conversations/:id`) actions.
+
 ## [0.11.1] - 2026-12-31
 
 ### Fixed

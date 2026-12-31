@@ -105,6 +105,7 @@ function clearInactivityTimer() {
 function lockToCover(reason = 'manual') {
   clearInactivityTimer();
   stopInviteQrScanner();
+  revokeTempAdminSession();
   pomodoro.resetTrigger();
   realtime.disconnect();
   stopTypingNow();
@@ -965,12 +966,14 @@ function openModal(id) {
 
 function closeModal(id) {
   if (id === 'modal-new-chat') stopInviteQrScanner();
+  if (id === 'modal-settings') revokeTempAdminSession();
   const el = document.getElementById(id);
   if (el) el.hidden = true;
 }
 
 function closeAllModals() {
   stopInviteQrScanner();
+  revokeTempAdminSession();
   document.querySelectorAll('.modal-backdrop').forEach((m) => {
     m.hidden = true;
   });
@@ -983,6 +986,7 @@ document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
       if (backdrop.id === 'modal-new-chat') stopInviteQrScanner();
+      if (backdrop.id === 'modal-settings') revokeTempAdminSession();
       backdrop.hidden = true;
     }
   });
@@ -1102,6 +1106,11 @@ async function redeemInviteCode(rawInput, { silentModal = false } = {}) {
       method: 'POST',
       body: { code: extracted }
     });
+    if (res?.requiresSuperAuth) {
+      if (!silentModal) closeModal('modal-new-chat');
+      openSuperAuthModal(extracted);
+      return true;
+    }
     if (!silentModal) closeModal('modal-new-chat');
     await loadConversations();
     if (res?.conversation?.id) {
@@ -1961,47 +1970,169 @@ document.getElementById('open-settings-btn').addEventListener('click', () => {
   openModal('modal-settings');
 });
 
-// ==================== SUPERADMIN TECHNICAL PANEL ====================
+// ==================== SUPERADMIN TECHNICAL PANEL & TEMPORARY ELEVATION ====================
 const superAdminSection = document.getElementById('settings-superadmin-section');
+const adminTempBanner = document.getElementById('admin-temp-banner');
+let tempAdminToken = null;
+let tempAdminUserId = null;
+let pendingSuperAuthCode = '';
+
+function isSuperAdminActive() {
+  return Boolean(tempAdminToken) || store.user?.role === 'SUPERADMIN';
+}
+
+function getEffectiveAdminUserId() {
+  return tempAdminUserId || store.user?.id || null;
+}
+
+function adminApiRequest(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (tempAdminToken) {
+    headers.Authorization = `Bearer ${tempAdminToken}`;
+  }
+  return apiRequest(path, { ...options, headers });
+}
+
+function revokeTempAdminSession() {
+  if (!tempAdminToken) return;
+  const tok = tempAdminToken;
+  tempAdminToken = null;
+  tempAdminUserId = null;
+  if (adminTempBanner) adminTempBanner.hidden = true;
+  if (superAdminSection && store.user?.role !== 'SUPERADMIN') {
+    superAdminSection.hidden = true;
+  }
+  apiRequest('/api/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tok}` }
+  }).catch(() => {});
+}
+
+function openSuperAuthModal(code) {
+  pendingSuperAuthCode = code;
+  const pwInput = document.getElementById('super-auth-password');
+  const errEl = document.getElementById('super-auth-error');
+  if (pwInput) pwInput.value = '';
+  if (errEl) errEl.hidden = true;
+  openModal('modal-super-auth');
+  setTimeout(() => pwInput?.focus(), 60);
+}
+
+document.getElementById('super-auth-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pwInput = document.getElementById('super-auth-password');
+  const errEl = document.getElementById('super-auth-error');
+  const btn = document.getElementById('super-auth-submit-btn');
+  errEl.hidden = true;
+
+  const password = pwInput.value;
+  if (!password) {
+    errEl.textContent = 'Inserisci la Super Password Tecnica.';
+    errEl.hidden = false;
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Verifica in corso...';
+  try {
+    const res = await apiRequest('/api/admin/elevate', {
+      method: 'POST',
+      body: { code: pendingSuperAuthCode, password }
+    });
+    tempAdminToken = res.adminToken;
+    tempAdminUserId = res.adminUser?.id || null;
+    pwInput.value = '';
+    closeModal('modal-super-auth');
+    syncSettingsUi();
+    document.getElementById('settings-profile-msg').hidden = true;
+    openModal('modal-settings');
+    await refreshSuperAdminPanel();
+    superAdminSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast('Pannello Super Tecnico sbloccato temporaneamente.');
+  } catch (err) {
+    errEl.textContent = err.message || 'Super Password non valida.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sblocca Pannello Tecnico';
+  }
+});
+
+document.getElementById('admin-exit-temp-btn')?.addEventListener('click', () => {
+  revokeTempAdminSession();
+  showToast('Sessione Super Tecnico chiusa.');
+});
 
 async function loadAdminUsers() {
   const listEl = document.getElementById('admin-users-list');
+  const convListEl = document.getElementById('admin-convs-list');
   const errEl = document.getElementById('admin-users-error');
   if (!listEl || !errEl) return;
   errEl.hidden = true;
-  listEl.innerHTML = '<div class="loading-inline"><span class="spinner"></span><span>Caricamento utenti...</span></div>';
+  listEl.innerHTML = '<div class="loading-inline"><span class="spinner"></span><span>Caricamento database live...</span></div>';
+  if (convListEl) convListEl.innerHTML = '';
   try {
-    const data = await apiRequest('/api/admin/users');
+    const data = await adminApiRequest('/api/admin/users');
     document.getElementById('admin-stat-users').textContent = String(data.stats?.totalUsers ?? 0);
     document.getElementById('admin-stat-convs').textContent = String(data.stats?.totalConversations ?? 0);
     document.getElementById('admin-stat-msgs').textContent = String(data.stats?.totalMessages ?? 0);
+    const attMb = ((data.stats?.totalAttachmentBytes || 0) / (1024 * 1024)).toFixed(1);
+    const attEl = document.getElementById('admin-stat-atts');
+    if (attEl) attEl.textContent = `${data.stats?.totalAttachments ?? 0} (${attMb}MB)`;
+    const pushEl = document.getElementById('admin-stat-push');
+    if (pushEl) pushEl.textContent = String(data.stats?.totalPushDevices ?? 0);
 
+    const effectiveAdminId = getEffectiveAdminUserId();
     const users = data.users || [];
     if (users.length === 0) {
       listEl.innerHTML = '<div class="loading-inline">Nessun utente registrato.</div>';
-      return;
+    } else {
+      listEl.innerHTML = users.map((u) => {
+        const isMe = u.id === effectiveAdminId;
+        const roleTag = u.role === 'SUPERADMIN' ? '<span class="superadmin-badge">SUPERADMIN</span>' : '';
+        const safeName = (u.displayName || u.username).replace(/[<>&"]/g, '');
+        const safeUser = (u.username || '').replace(/[<>&"]/g, '');
+        return `
+          <div class="admin-user-row">
+            <div class="admin-user-top">
+              <div>
+                <strong>${safeName}</strong> <span class="muted-text">@${safeUser}</span> ${roleTag}
+                <div class="muted-text" style="font-size:11.5px;">Sessioni: ${u.activeSessions} · Push: ${u.pushDevices} · Vault: ${u.hasKeyVault ? 'Sì' : 'No'}</div>
+              </div>
+            </div>
+            <div class="admin-user-actions">
+              <button type="button" class="btn-secondary btn-xs" data-admin-reset="${u.id}" data-admin-username="${safeUser}">Reset password</button>
+              ${!isMe ? `<button type="button" class="btn-secondary btn-xs" data-admin-revoke="${u.id}" data-admin-username="${safeUser}">Revoca sessioni</button>` : ''}
+              ${!isMe ? `<button type="button" class="btn-warning btn-xs" data-admin-delete="${u.id}" data-admin-username="${safeUser}">Elimina</button>` : ''}
+            </div>
+          </div>`;
+      }).join('');
     }
 
-    listEl.innerHTML = users.map((u) => {
-      const isMe = u.id === store.user?.id;
-      const roleTag = u.role === 'SUPERADMIN' ? '<span class="superadmin-badge">SUPERADMIN</span>' : '';
-      const safeName = (u.displayName || u.username).replace(/[<>&"]/g, '');
-      const safeUser = (u.username || '').replace(/[<>&"]/g, '');
-      return `
-        <div class="admin-user-row">
-          <div class="admin-user-top">
-            <div>
-              <strong>${safeName}</strong> <span class="muted-text">@${safeUser}</span> ${roleTag}
-              <div class="muted-text" style="font-size:11.5px;">Sessioni: ${u.activeSessions} · Push: ${u.pushDevices} · Vault: ${u.hasKeyVault ? 'Sì' : 'No'}</div>
-            </div>
-          </div>
-          <div class="admin-user-actions">
-            <button type="button" class="btn-secondary btn-xs" data-admin-reset="${u.id}" data-admin-username="${safeUser}">Reset password</button>
-            ${!isMe ? `<button type="button" class="btn-secondary btn-xs" data-admin-revoke="${u.id}" data-admin-username="${safeUser}">Revoca sessioni</button>` : ''}
-            ${!isMe ? `<button type="button" class="btn-warning btn-xs" data-admin-delete="${u.id}" data-admin-username="${safeUser}">Elimina</button>` : ''}
-          </div>
-        </div>`;
-    }).join('');
+    if (convListEl) {
+      const convs = data.conversations || [];
+      if (convs.length === 0) {
+        convListEl.innerHTML = '<div class="loading-inline">Nessuna conversazione nel database.</div>';
+      } else {
+        convListEl.innerHTML = convs.map((c) => {
+          const safeA = (c.userA || '').replace(/[<>&"]/g, '');
+          const safeB = (c.userB || '').replace(/[<>&"]/g, '');
+          return `
+            <div class="admin-user-row">
+              <div class="admin-user-top">
+                <div>
+                  <strong>${safeA} ↔ ${safeB}</strong>
+                  <div class="muted-text" style="font-size:11.5px;">Messaggi: ${c.messageCount}</div>
+                </div>
+              </div>
+              <div class="admin-user-actions">
+                <button type="button" class="btn-secondary btn-xs" data-admin-clear-conv="${c.id}" data-admin-conv-label="${safeA} ↔ ${safeB}">Svuota</button>
+                <button type="button" class="btn-warning btn-xs" data-admin-del-conv="${c.id}" data-admin-conv-label="${safeA} ↔ ${safeB}">Elimina chat</button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+    }
 
     listEl.querySelectorAll('[data-admin-reset]').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -2014,7 +2145,7 @@ async function loadAdminUsers() {
         }
         btn.disabled = true;
         try {
-          await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminReset)}/reset-password`, {
+          await adminApiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminReset)}/reset-password`, {
             method: 'POST',
             body: { newPassword }
           });
@@ -2034,7 +2165,7 @@ async function loadAdminUsers() {
         const uname = btn.dataset.adminUsername;
         btn.disabled = true;
         try {
-          const res = await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminRevoke)}/revoke-sessions`, {
+          const res = await adminApiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminRevoke)}/revoke-sessions`, {
             method: 'POST'
           });
           showToast(`Revocate ${res.revoked || 0} sessioni per @${uname}.`);
@@ -2054,11 +2185,12 @@ async function loadAdminUsers() {
         if (!window.confirm(`Eliminare definitivamente l'account @${uname} e tutte le sue conversazioni?`)) return;
         btn.disabled = true;
         try {
-          await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminDelete)}`, {
+          await adminApiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminDelete)}`, {
             method: 'DELETE'
           });
           showToast(`Account @${uname} eliminato.`);
           await loadAdminUsers();
+          await loadConversations().catch(() => {});
         } catch (err) {
           errEl.textContent = err.message || 'Errore eliminazione account.';
           errEl.hidden = false;
@@ -2067,19 +2199,69 @@ async function loadAdminUsers() {
         }
       });
     });
+
+    convListEl?.querySelectorAll('[data-admin-clear-conv]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const label = btn.dataset.adminConvLabel;
+        if (!window.confirm(`Svuotare tutti i messaggi e allegati di "${label}"?`)) return;
+        btn.disabled = true;
+        try {
+          await adminApiRequest(`/api/admin/conversations/${encodeURIComponent(btn.dataset.adminClearConv)}/clear`, {
+            method: 'POST'
+          });
+          showToast(`Chat "${label}" svuotata.`);
+          await loadAdminUsers();
+          await loadConversations().catch(() => {});
+        } catch (err) {
+          errEl.textContent = err.message || 'Errore svuotamento chat.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    convListEl?.querySelectorAll('[data-admin-del-conv]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const label = btn.dataset.adminConvLabel;
+        if (!window.confirm(`Eliminare completamente la conversazione "${label}" dal database?`)) return;
+        btn.disabled = true;
+        try {
+          await adminApiRequest(`/api/admin/conversations/${encodeURIComponent(btn.dataset.adminDelConv)}`, {
+            method: 'DELETE'
+          });
+          showToast(`Chat "${label}" eliminata.`);
+          await loadAdminUsers();
+          await loadConversations().catch(() => {});
+        } catch (err) {
+          errEl.textContent = err.message || 'Errore eliminazione chat.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
   } catch (err) {
-    errEl.textContent = err.message || 'Impossibile caricare la lista utenti.';
+    if (err.status === 401 && tempAdminToken) {
+      revokeTempAdminSession();
+      showToast('Sessione Super Tecnico scaduta.');
+      return;
+    }
+    errEl.textContent = err.message || 'Impossibile caricare i dati del database.';
     errEl.hidden = false;
     listEl.innerHTML = '';
   }
 }
 
-function refreshSuperAdminPanel() {
+async function refreshSuperAdminPanel() {
   if (!superAdminSection) return;
-  const isAdmin = store.user?.role === 'SUPERADMIN';
-  superAdminSection.hidden = !isAdmin;
-  if (isAdmin) {
-    loadAdminUsers();
+  const active = isSuperAdminActive();
+  superAdminSection.hidden = !active;
+  if (adminTempBanner) {
+    adminTempBanner.hidden = !(Boolean(tempAdminToken) && store.user?.role !== 'SUPERADMIN');
+  }
+  if (active) {
+    await loadAdminUsers();
   }
 }
 
@@ -2101,13 +2283,13 @@ document.getElementById('admin-custom-invite-btn')?.addEventListener('click', as
   btn.disabled = true;
   btn.textContent = 'Salvataggio...';
   try {
-    const res = await apiRequest('/api/admin/invites/custom', {
+    const res = await adminApiRequest('/api/admin/invites/custom', {
       method: 'POST',
       body: { code, reusable: true, label: 'Invito Super Tecnico (multi-uso)' }
     });
-    msgEl.textContent = `Codice multi-uso attivo: ${res.invite.code} (visibile anche in "I tuoi inviti" per revocarlo).`;
+    msgEl.textContent = `Codice tecnico multi-uso attivo: ${res.invite.code}`;
     msgEl.hidden = false;
-    showToast(`Codice multi-uso ${res.invite.code} attivato!`);
+    showToast(`Codice tecnico ${res.invite.code} attivato!`);
   } catch (err) {
     errEl.textContent = err.message || 'Errore creazione codice personalizzato.';
     errEl.hidden = false;
@@ -2133,7 +2315,7 @@ document.getElementById('admin-rotate-pw-btn')?.addEventListener('click', async 
   btn.disabled = true;
   btn.textContent = 'Aggiornamento...';
   try {
-    await apiRequest('/api/admin/rotate-password', {
+    await adminApiRequest('/api/admin/rotate-password', {
       method: 'POST',
       body: { currentPassword: curEl.value, newPassword: newEl.value }
     });

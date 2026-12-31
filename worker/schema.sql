@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   last_pushed_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS admin_lockouts (
+  key TEXT PRIMARY KEY,
+  fails INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_conv_created
   ON messages(conversation_id, created_at);
 

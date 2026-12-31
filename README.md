@@ -1,4 +1,4 @@
-# Flux (`v0.11.1`)
+# Flux (`v0.12.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes and 7 curated high-resolution JPEG wallpapers (plus **Aurora Pura**) with optional 10%-step color-graded theme tint overlay in Settings.
 

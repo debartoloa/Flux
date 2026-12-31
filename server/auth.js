@@ -23,11 +23,11 @@ export function hashToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-export function createSession(db, userId) {
+export function createSession(db, userId, ttlMs = SESSION_TTL_MS) {
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenHash = hashToken(token);
   const now = Date.now();
-  const expiresAt = now + SESSION_TTL_MS;
+  const expiresAt = now + ttlMs;
 
   // Clean expired sessions opportunistically
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
