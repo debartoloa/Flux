@@ -1975,6 +1975,20 @@ document.getElementById('open-settings-btn').addEventListener('click', () => {
   openModal('modal-settings');
 });
 
+document.getElementById('copy-my-fp-btn')?.addEventListener('click', async () => {
+  const fp = document.getElementById('settings-my-fp')?.textContent?.trim();
+  if (!fp || fp === '—') {
+    showToast('Nessun fingerprint disponibile da copiare.');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(fp);
+    showToast('Fingerprint copiato negli appunti!');
+  } catch {
+    showToast('Impossibile copiare automaticamente. Seleziona e copia il codice.');
+  }
+});
+
 // ==================== SUPERADMIN CENTRAL WORKSPACE & TEMPORARY ELEVATION ====================
 const adminDashboardView = document.getElementById('admin-dashboard-view');
 const adminTempBanner = document.getElementById('admin-temp-banner');

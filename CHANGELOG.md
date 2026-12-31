@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.6] - 2026-12-31
+
+### Added
+- **Copy Fingerprint Button in Settings (`#copy-my-fp-btn`):** Added a **Copia** button with SVG icon right beside the local key fingerprint (`#settings-my-fp`) in Settings for one-tap clipboard copy with toast feedback.
+
 ## [0.13.5] - 2026-12-31
 
 ### Fixed
