@@ -683,18 +683,18 @@ function updateVaultBanner(keyState) {
   if (!banner) return;
 
   if (keyState === 'needs-vault-passphrase') {
-    text.textContent = 'Chiavi cifrate bloccate su questo dispositivo.';
-    btn.textContent = 'Sblocca Vault';
+    text.textContent = 'Chat protette: inserisci la password di recupero per leggerle qui.';
+    btn.textContent = 'Sblocca chat';
     btn.onclick = () => openVaultUnlockModal(false);
     banner.hidden = false;
   } else if (keyState === 'legacy-missing-vault') {
-    text.textContent = 'Chiave privata assente: sincronizza dal dispositivo originale.';
-    btn.textContent = 'Recupera';
+    text.textContent = 'Sincronizza dal tuo dispositivo precedente per leggere i vecchi messaggi.';
+    btn.textContent = 'Come fare';
     btn.onclick = () => openVaultUnlockModal(true);
     banner.hidden = false;
   } else if (store.user && !store.user.hasKeyVault && getActiveIdentity()) {
-    text.textContent = 'Sincronizza il Key Vault per leggere i messaggi anche su altri dispositivi.';
-    btn.textContent = 'Sincronizza ora';
+    text.textContent = 'Attiva il backup chat per leggere i messaggi anche su altri dispositivi.';
+    btn.textContent = 'Attiva ora';
     btn.onclick = () => openVaultSetupModal();
     banner.hidden = false;
   } else {
@@ -1338,23 +1338,59 @@ inviteQrShareBtn.addEventListener('click', async () => {
   }
 });
 
-// ==================== KEY VAULT MODALS ====================
+// ==================== CHAT RECOVERY / VAULT MODALS (USER-FRIENDLY) ====================
+document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.togglePw);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.classList.toggle('is-active', show);
+    btn.setAttribute('aria-label', show ? 'Nascondi password' : 'Mostra password');
+  });
+});
+
+function syncVaultSetupLabels() {
+  const usesPw = Boolean(document.getElementById('vault-setup-uses-pw')?.checked);
+  const label = document.getElementById('vault-setup-label');
+  const input = document.getElementById('vault-setup-passphrase');
+  if (label) {
+    label.textContent = usesPw
+      ? 'Inserisci la password del tuo account (per conferma)'
+      : 'Scegli una password di recupero dedicata (min. 6 caratteri)';
+  }
+  if (input) {
+    input.placeholder = usesPw ? 'Password del tuo account Flux' : 'Es. una frase segreta facile per te';
+  }
+}
+
+document.getElementById('vault-setup-uses-pw')?.addEventListener('change', syncVaultSetupLabels);
+
 function openVaultUnlockModal(isLegacyMissing = false) {
   const form = document.getElementById('vault-unlock-form');
   const legacyBox = document.getElementById('vault-legacy-recovery');
   const title = document.getElementById('vault-unlock-title');
   const desc = document.getElementById('vault-unlock-desc');
+  const label = document.getElementById('vault-unlock-label');
+  const pwInput = document.getElementById('vault-unlock-passphrase');
   document.getElementById('vault-unlock-error').hidden = true;
-  document.getElementById('vault-unlock-passphrase').value = '';
+  pwInput.value = '';
+  pwInput.type = 'password';
 
   if (isLegacyMissing) {
-    title.textContent = 'Chiave privata non sincronizzata';
-    desc.textContent = 'Questo account ha già una chiave pubblica attiva su un altro dispositivo, ma il Key Vault non è ancora stato sincronizzato.';
+    title.textContent = 'Sincronizzazione necessaria';
+    desc.textContent = 'Le tue chat sono protette sul tuo dispositivo originale, ma la sincronizzazione multi-dispositivo non è ancora stata attivata.';
     form.hidden = true;
     legacyBox.hidden = false;
   } else {
-    title.textContent = 'Sblocca Vault Chiavi';
-    desc.textContent = 'Inserisci la passphrase del tuo Key Vault per decifrare tutti i vecchi messaggi su questo dispositivo.';
+    const usesAccountPw = Boolean(store.user?.encryptedKeyVault?.usesAccountPassword);
+    title.textContent = 'Sblocca le tue chat';
+    desc.textContent = usesAccountPw
+      ? 'Inserisci la password del tuo account Flux per sbloccare i vecchi messaggi su questo dispositivo.'
+      : 'Inserisci la password di recupero chat che avevi impostato per leggere i vecchi messaggi su questo dispositivo.';
+    if (label) {
+      label.textContent = usesAccountPw ? 'Password del tuo account' : 'Password di recupero chat';
+    }
     form.hidden = false;
     legacyBox.hidden = true;
   }
@@ -1362,8 +1398,12 @@ function openVaultUnlockModal(isLegacyMissing = false) {
 }
 
 function openVaultSetupModal() {
-  document.getElementById('vault-setup-passphrase').value = '';
-  document.getElementById('vault-setup-uses-pw').checked = Boolean(store.user?.encryptedKeyVault?.usesAccountPassword);
+  const pwInput = document.getElementById('vault-setup-passphrase');
+  pwInput.value = '';
+  pwInput.type = 'password';
+  const usesPwEl = document.getElementById('vault-setup-uses-pw');
+  usesPwEl.checked = store.user?.encryptedKeyVault ? Boolean(store.user.encryptedKeyVault.usesAccountPassword) : true;
+  syncVaultSetupLabels();
   document.getElementById('vault-setup-error').hidden = true;
   openModal('modal-vault-setup');
 }
@@ -1383,24 +1423,24 @@ document.getElementById('vault-unlock-form').addEventListener('submit', async (e
   const btn = document.getElementById('vault-unlock-submit');
   errEl.hidden = true;
   if (!pass) {
-    errEl.textContent = 'Inserisci la passphrase del Vault.';
+    errEl.textContent = 'Inserisci la password di recupero.';
     errEl.hidden = false;
     return;
   }
   btn.disabled = true;
-  btn.textContent = 'Decifratura...';
+  btn.textContent = 'Sblocco in corso...';
   try {
     await unlockEncryptedKeyVault(store.user.encryptedKeyVault, pass, store.user.username, store.user.id);
     closeModal('modal-vault-unlock');
     updateVaultBanner('ready');
     await redecryptAllLoadedMessages();
-    showToast('Key Vault sbloccato! Cronologia decifrata.');
+    showToast('Chat sbloccate su questo dispositivo!');
   } catch (err) {
-    errEl.textContent = err.message || 'Passphrase errata.';
+    errEl.textContent = 'Password non corretta. Se non la ricordi, puoi impostarne una nuova dal tuo PC in Impostazioni → Backup & Sincronizzazione Chat.';
     errEl.hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Sblocca e decifra cronologia';
+    btn.textContent = 'Sblocca chat su questo dispositivo';
   }
 });
 
@@ -1808,15 +1848,19 @@ function syncSettingsUi() {
   document.getElementById('setting-discreet-notif').checked = Boolean(store.settings.discreetNotifications);
   document.getElementById('settings-my-fp').textContent = store.user?.keyFingerprint || '—';
   const vaultStatusEl = document.getElementById('settings-vault-status');
+  const vaultSetupOpenBtn = document.getElementById('vault-setup-open-btn');
   if (vaultStatusEl) {
     if (!getActiveIdentity()) {
-      vaultStatusEl.textContent = 'Bloccato su questo dispositivo';
+      vaultStatusEl.textContent = 'Bloccata su questo dispositivo — tocca il pulsante sotto per sbloccare';
+      if (vaultSetupOpenBtn) vaultSetupOpenBtn.textContent = 'Sblocca chat su questo dispositivo';
     } else if (store.user?.hasKeyVault) {
       vaultStatusEl.textContent = store.user?.encryptedKeyVault?.usesAccountPassword
-        ? 'Sincronizzato (password account)'
-        : 'Sincronizzato (passphrase dedicata Zero-Knowledge)';
+        ? 'Attiva (sblocco automatico con la password dell\'account)'
+        : 'Attiva (protetta da password di recupero separata)';
+      if (vaultSetupOpenBtn) vaultSetupOpenBtn.textContent = 'Imposta / Cambia password di recupero chat';
     } else {
-      vaultStatusEl.textContent = 'Solo locale — clicca per sincronizzare';
+      vaultStatusEl.textContent = 'Non attiva — configurala per leggere le chat anche su altri dispositivi';
+      if (vaultSetupOpenBtn) vaultSetupOpenBtn.textContent = 'Attiva sincronizzazione chat';
     }
   }
 

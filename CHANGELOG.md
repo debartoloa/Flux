@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-31
+
+### Changed
+- **User-Friendly Chat Backup & Multi-Device Sync UX (`public/index.html`, `public/css/style.css`, `public/js/app.js`):** Replaced cryptographic jargon ("Key Vault", "PBKDF2 210k", exposed local fingerprint) with plain-language **Backup & Sincronizzazione Chat** controls: clear status card, single primary button (**Imposta / Cambia password di recupero chat** or **Sblocca chat su questo dispositivo**), password visibility eye toggle in unlock/setup modals, built-in "Non la ricordi?" recovery guidance, and collapsible **Opzioni avanzate** for JSON backup export/import and public key ID.
+
 ## [0.13.6] - 2026-12-31
 
 ### Added

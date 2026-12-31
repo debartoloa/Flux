@@ -3089,6 +3089,92 @@ body::-webkit-scrollbar-thumb:hover {
   }
 }
 
+.vault-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--glass-elevated);
+  border: 1px solid var(--glass-border);
+  font-size: 13.5px;
+}
+
+.vault-mode-card {
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--glass-elevated);
+  border: 1px solid var(--glass-border);
+}
+
+.pw-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pw-input-wrap input {
+  width: 100%;
+  padding-right: 46px;
+}
+
+.pw-eye-btn {
+  position: absolute;
+  right: 6px;
+  background: transparent;
+}
+
+.vault-help-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--glass-elevated);
+  border: 1px solid var(--glass-border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.vault-help-box strong {
+  color: var(--text-secondary);
+}
+
+.advanced-details {
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-input);
+  padding: 10px 12px;
+}
+
+.advanced-details summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.advanced-details[open] summary {
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+
+.advanced-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fp-advanced-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+}
+
 /* ==================== PROFILE AVATAR & SWIPE CROPPER ==================== */
 .profile-avatar-row {
   display: flex;
