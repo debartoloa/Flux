@@ -342,14 +342,20 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
   }
 
   async function fetchServerVersion() {
-    try {
-      const res = await fetch(`./api/health?t=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) return null;
-      const data = await res.json().catch(() => null);
-      return typeof data?.version === 'string' ? data.version : null;
-    } catch {
-      return null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`./api/health?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return typeof data?.version === 'string' ? data.version : null;
+      } catch {
+        // Retry once to recover cleanly from Edge pooled HTTP/2 connection resets (ERR_HTTP2_PROTOCOL_ERROR)
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
     }
+    return null;
   }
 
   function watchInstallingWorker(reg) {

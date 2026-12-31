@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.4] - 2026-12-31
+
+### Fixed
+- **Edge HTTP/2 Retry & Single-Screen Pomodoro Fit (`public/js/pwa.js`, `public/css/style.css`):** Added automatic retry in `fetchServerVersion()` to recover from Edge `ERR_HTTP2_PROTOCOL_ERROR` on idle pooled connections, refined `.cover-main` / `.cover-card` spacing so the entire Pomodoro view fits cleanly on 1080p viewports even with browser bookmarks bars visible, and themed the root page scrollbar.
+
 ## [0.13.3] - 2026-12-31
 
 ### Fixed
