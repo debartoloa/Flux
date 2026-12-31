@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-31
+
+### Fixed
+- **Always-Fixed Top Header Bar:** Switched `.app-header` from `position: sticky` (which was broken by `overflow-x: hidden` on `html, body`) to `position: fixed; top: 0; left: 0; right: 0;` with matching safe-area top offset on `.cover-main`, replaced `overflow-x: hidden` on `html, body` with `overflow-x: clip`, and added `flex-shrink: 0` on `.sidebar-header` and `.chat-header`.
+
 ## [0.10.0] - 2026-12-31
 
 ### Added
