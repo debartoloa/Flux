@@ -747,6 +747,11 @@ async function bootstrapChatSession() {
     syncAdminSidebarButton();
     if (store.user?.role === 'SUPERADMIN') {
       await openAdminDashboard();
+    } else if (!store.activeConversationId) {
+      if (adminDashboardView) adminDashboardView.hidden = true;
+      document.getElementById('active-chat-container').hidden = true;
+      document.getElementById('chat-empty-state').hidden = false;
+      chatShell.classList.remove('has-active-chat');
     }
     if (store.settings.discreetNotifications) {
       syncExistingPushSubscription(apiRequest);
@@ -2540,6 +2545,11 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
   revokeTempAdminSession();
   if (adminDashboardView) adminDashboardView.hidden = true;
   if (sidebarAdminBtn) sidebarAdminBtn.hidden = true;
+  document.getElementById('active-chat-container').hidden = true;
+  document.getElementById('chat-empty-state').hidden = false;
+  chatShell.classList.remove('has-active-chat');
+  const searchEl = document.getElementById('chat-search-input');
+  if (searchEl) searchEl.value = '';
   try {
     await unsubscribeDevicePush(apiRequest, false);
   } catch {
@@ -2553,6 +2563,13 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
   realtime.disconnect();
   clearActiveIdentity();
   clearSession();
+  store.conversations = [];
+  store.activeConversationId = null;
+  store.messagesByConv.clear();
+  store.decryptedCache.clear();
+  store.onlineUsers.clear();
+  store.typingByConv.clear();
+  rerenderSidebar();
   saveSettings({ discreetNotifications: false });
   closeAllModals();
   transitionTo(APP_STATES.COVER_POMODORO, 'logout');
