@@ -1,4 +1,4 @@
-# Flux (`v0.9.1`)
+# Flux (`v0.10.0`)
 
 **Flux** is an installable Progressive Web App (PWA) for private 1:1 messaging disguised behind a fully functional **Pomodoro focus timer** ("stealth mode"), featuring a **Cobalt Blue Liquid Glass** default interface with 6 selectable themes and 7 curated high-resolution JPEG wallpapers (plus **Aurora Pura**) with optional 10%-step color-graded theme tint overlay in Settings.
 
@@ -29,9 +29,10 @@ The entire project runs with **zero external npm dependencies** and **zero front
   - The server stores **only ciphertext**, IV, algorithm label, and minimal routing metadata.
   - Private keys are isolated per `userId` in IndexedDB (`flux_e2ee_v1`) and synced across devices via a client-side encrypted **Key Vault** (`PBKDF2-SHA-256`, 210,000 iterations + `AES-GCM-256` with AAD). Users can keep seamless account-password unlocking or switch to a dedicated Zero-Knowledge Vault passphrase in Settings.
   - Server-side `409 Conflict` guard prevents a new device from accidentally overwriting an existing account public key.
-- **Invite-Only Privacy (Zero Public User Directory):**
+- **Invite-Only Privacy (Zero Public User Directory + QR Code Invites):**
   - No global user listing or user search endpoint exists (`GET /api/users` removed).
-  - Connections are established exclusively through cryptographic single-use, expiring, revocable invite codes (`FLUX-XXXX-XXXX-XXXX`, stored hashed via SHA-256).
+  - Connections are established exclusively through cryptographic single-use, expiring, revocable invite codes (`FLUX-XXXX-XXXX-XXXX`, stored hashed via SHA-256) accompanied by a **100% client-side ISO/IEC 18004 QR Code** (`public/js/qr-encoder.js`), with Save PNG and Web Share support.
+  - Other Flux users can scan the QR via the built-in live camera scanner (`BarcodeDetector` + offline Apache-2.0 `jsQR` fallback for iOS Safari/Firefox), upload a QR screenshot, or scan with their phone's native camera (`#c=FLUX-...`, stripped immediately to keep the Pomodoro cover stealth and auto-redeemed right after unlock) to start the 1:1 chat automatically.
   - Profiles, public keys, and realtime online/offline presence (`presence:snapshot`, `presence:update`) are strictly scoped to connected contacts only.
 - **Delivery & Read Receipts:**
   - 1 gray tick: `sent` (persisted on server)

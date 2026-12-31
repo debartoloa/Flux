@@ -1,4 +1,4 @@
-const SW_VERSION = '0.9.1';
+const SW_VERSION = '0.10.0';
 const CACHE_NAME = `flux-v${SW_VERSION}`;
 
 // Only static core assets are listed here so cache.addAll() never fails atomically.
@@ -15,6 +15,8 @@ const PRECACHE_ASSETS = [
   './js/realtime.js',
   './js/pwa.js',
   './js/avatar-editor.js',
+  './js/qr-encoder.js',
+  './js/qr-scanner.js',
   './js/ui-chat.js',
   './js/app.js',
   './assets/icons/icon.svg',

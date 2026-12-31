@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-31
+
+### Added
+- **Client-Side QR Code Invites (`public/js/qr-encoder.js`):** Generating an invite code now displays a crisp, high-contrast ISO/IEC 18004 QR Code (ECC Level M, 4-module white quiet zone) rendered 100% offline in the browser alongside the classic `FLUX-XXXX-XXXX-XXXX` code, with **Copia codice**, **Salva QR** (PNG download), and **Condividi QR** (Web Share API on mobile).
+- **Built-In QR Scanner & Gallery Fallback (`public/js/qr-scanner.js`):** Added **Scansiona QR** (inline rear-camera viewfinder with automatic stream cleanup on close/tab switch/lock) and **Da immagine** (decode QR from screenshot/gallery) in the *Inserisci codice* tab. Uses native `BarcodeDetector` when available with a lazy-loaded local Apache-2.0 `jsQR` fallback (`public/js/vendor/jsqr.js`, attributed in `THIRD_PARTY_LICENSES.md`) for iOS Safari and Firefox. Scanning immediately redeems the invite and opens the 1:1 chat.
+- **Stealth Native-Camera QR Link Support (`#c=FLUX-...`):** Scanning a Flux invite QR with a phone's native camera opens Flux safely behind the Pomodoro cover, strips the URL fragment immediately, stores the pending invite in `sessionStorage`, and automatically starts the 1:1 chat right after unlock.
+- **QR Round-Trip Test Suite (`tests/test_qr_roundtrip.js`):** Added automated ISO/IEC 18004 round-trip verification across QR Versions 1–10 and Flux invite URL payloads.
+
 ## [0.9.1] - 2026-12-30
 
 ### Changed

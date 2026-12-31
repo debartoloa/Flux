@@ -31,6 +31,8 @@ import {
   unsubscribeDevicePush
 } from './pwa.js';
 import { createRealtimeClient } from './realtime.js';
+import { renderQRToCanvas } from './qr-encoder.js';
+import { buildInviteQrPayload, createQrCameraScanner, decodeQrFromImageFile, extractInviteCode } from './qr-scanner.js';
 import {
   clearSession,
   getAppState,
@@ -102,6 +104,7 @@ function clearInactivityTimer() {
 
 function lockToCover(reason = 'manual') {
   clearInactivityTimer();
+  stopInviteQrScanner();
   pomodoro.resetTrigger();
   realtime.disconnect();
   stopTypingNow();
@@ -739,6 +742,7 @@ async function bootstrapChatSession() {
       openVaultUnlockModal(true);
     }
     await loadConversations();
+    await consumePendingQrInvite();
     if (store.settings.discreetNotifications) {
       syncExistingPushSubscription(apiRequest);
     }
@@ -960,11 +964,13 @@ function openModal(id) {
 }
 
 function closeModal(id) {
+  if (id === 'modal-new-chat') stopInviteQrScanner();
   const el = document.getElementById(id);
   if (el) el.hidden = true;
 }
 
 function closeAllModals() {
+  stopInviteQrScanner();
   document.querySelectorAll('.modal-backdrop').forEach((m) => {
     m.hidden = true;
   });
@@ -975,16 +981,78 @@ document.querySelectorAll('[data-close-modal]').forEach((btn) => {
 });
 document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) backdrop.hidden = true;
+    if (e.target === backdrop) {
+      if (backdrop.id === 'modal-new-chat') stopInviteQrScanner();
+      backdrop.hidden = true;
+    }
   });
 });
 
-// ==================== INVITE-ONLY NEW CHAT MODAL ====================
+// ==================== INVITE-ONLY NEW CHAT MODAL & QR CODE ====================
+const PENDING_INVITE_STORAGE_KEY = 'flux_pending_qr_invite';
+
+// Capture `#c=FLUX-...` from native phone camera QR scan silently (stealth cover preserved)
+(() => {
+  try {
+    if (window.location.hash && window.location.hash.includes('c=')) {
+      const code = extractInviteCode(decodeURIComponent(window.location.hash));
+      if (code) {
+        sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, code);
+      }
+      history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+  } catch {
+    // Ignore history/sessionStorage restrictions
+  }
+})();
+
 const inviteTabs = Array.from(document.querySelectorAll('[data-invite-tab]'));
 const invitePanelRedeem = document.getElementById('invite-panel-redeem');
 const invitePanelCreate = document.getElementById('invite-panel-create');
+const inviteQrScannerBox = document.getElementById('invite-qr-scanner-box');
+const inviteQrVideo = document.getElementById('invite-qr-video');
+const inviteQrStatus = document.getElementById('invite-qr-status');
+const inviteQrScanBtn = document.getElementById('invite-qr-scan-btn');
+const inviteQrUploadBtn = document.getElementById('invite-qr-upload-btn');
+const inviteQrFileInput = document.getElementById('invite-qr-file-input');
+const inviteQrCanvas = document.getElementById('invite-qr-canvas');
+const inviteQrShareBtn = document.getElementById('invite-qr-share-btn');
+
+let lastGeneratedInviteCode = '';
+let isRedeemingInvite = false;
+
+const inviteQrScanner = createQrCameraScanner({
+  videoEl: inviteQrVideo,
+  onStatus: (text) => {
+    inviteQrStatus.textContent = text;
+  },
+  onError: (msg) => {
+    inviteQrScannerBox.hidden = true;
+    const errEl = document.getElementById('invite-redeem-error');
+    errEl.textContent = msg;
+    errEl.hidden = false;
+  },
+  onCode: async (code) => {
+    inviteQrScannerBox.hidden = true;
+    document.getElementById('invite-code-input').value = code;
+    if (store.settings.chatSoundsEnabled !== false) {
+      playFluxSendSound();
+    }
+    await redeemInviteCode(code);
+  }
+});
+
+function stopInviteQrScanner() {
+  inviteQrScanner.stop();
+  if (inviteQrScannerBox) inviteQrScannerBox.hidden = true;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopInviteQrScanner();
+});
 
 function switchInviteTab(tabName) {
+  stopInviteQrScanner();
   inviteTabs.forEach((t) => t.classList.toggle('is-active', t.dataset.inviteTab === tabName));
   invitePanelRedeem.hidden = tabName !== 'redeem';
   invitePanelCreate.hidden = tabName !== 'create';
@@ -996,10 +1064,12 @@ inviteTabs.forEach((tab) => {
 });
 
 function openNewChatModal() {
+  stopInviteQrScanner();
   document.getElementById('invite-code-input').value = '';
   document.getElementById('invite-redeem-error').hidden = true;
   document.getElementById('invite-create-error').hidden = true;
   document.getElementById('invite-generated-box').hidden = true;
+  lastGeneratedInviteCode = '';
   switchInviteTab('redeem');
   openModal('modal-new-chat');
 }
@@ -1007,38 +1077,122 @@ function openNewChatModal() {
 document.getElementById('new-chat-btn').addEventListener('click', openNewChatModal);
 document.getElementById('empty-new-chat-btn').addEventListener('click', openNewChatModal);
 
-document.getElementById('invite-redeem-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
+async function redeemInviteCode(rawInput, { silentModal = false } = {}) {
+  if (isRedeemingInvite) return false;
   const errEl = document.getElementById('invite-redeem-error');
   const btn = document.getElementById('invite-redeem-btn');
-  const code = document.getElementById('invite-code-input').value.trim();
-  errEl.hidden = true;
+  const extracted = extractInviteCode(rawInput) || String(rawInput || '').trim().toUpperCase();
+  if (!silentModal) errEl.hidden = true;
 
-  if (!code) {
-    errEl.textContent = 'Inserisci un codice invito valido.';
-    errEl.hidden = false;
-    return;
+  if (!extracted) {
+    if (!silentModal) {
+      errEl.textContent = 'Inserisci un codice invito valido.';
+      errEl.hidden = false;
+    }
+    return false;
   }
 
-  btn.disabled = true;
-  btn.textContent = 'Verifica in corso...';
+  isRedeemingInvite = true;
+  if (!silentModal) {
+    btn.disabled = true;
+    btn.textContent = 'Verifica in corso...';
+  }
   try {
     const res = await apiRequest('/api/invites/redeem', {
       method: 'POST',
-      body: { code }
+      body: { code: extracted }
     });
-    closeModal('modal-new-chat');
+    if (!silentModal) closeModal('modal-new-chat');
     await loadConversations();
     if (res?.conversation?.id) {
       await openConversation(res.conversation.id);
     }
-    showToast('Contatto aggiunto!');
+    showToast(silentModal ? 'Invito QR collegato! Chat avviata.' : 'Contatto aggiunto! Chat avviata.');
+    return true;
   } catch (err) {
-    errEl.textContent = err.message || 'Codice invito non valido o scaduto.';
+    const msg = err.message || 'Codice invito non valido o scaduto.';
+    if (silentModal) {
+      showToast(`Invito QR: ${msg}`);
+    } else {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    }
+    return false;
+  } finally {
+    isRedeemingInvite = false;
+    if (!silentModal) {
+      btn.disabled = false;
+      btn.textContent = 'Collega e avvia chat';
+    }
+  }
+}
+
+async function consumePendingQrInvite() {
+  let pending = null;
+  try {
+    pending = sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY);
+    if (pending) sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+  } catch {
+    return;
+  }
+  if (!pending) return;
+  await redeemInviteCode(pending, { silentModal: true });
+}
+
+document.getElementById('invite-redeem-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  stopInviteQrScanner();
+  const raw = document.getElementById('invite-code-input').value.trim();
+  await redeemInviteCode(raw);
+});
+
+inviteQrScanBtn.addEventListener('click', async () => {
+  const errEl = document.getElementById('invite-redeem-error');
+  errEl.hidden = true;
+  if (inviteQrScanner.isRunning()) {
+    stopInviteQrScanner();
+    return;
+  }
+  inviteQrScannerBox.hidden = false;
+  await inviteQrScanner.start();
+});
+
+document.getElementById('invite-qr-stop-btn').addEventListener('click', () => {
+  stopInviteQrScanner();
+});
+
+inviteQrUploadBtn.addEventListener('click', () => {
+  stopInviteQrScanner();
+  inviteQrFileInput.value = '';
+  inviteQrFileInput.click();
+});
+
+inviteQrFileInput.addEventListener('change', async () => {
+  const file = inviteQrFileInput.files && inviteQrFileInput.files[0];
+  if (!file) return;
+  const errEl = document.getElementById('invite-redeem-error');
+  errEl.hidden = true;
+  inviteQrUploadBtn.disabled = true;
+  try {
+    const raw = await decodeQrFromImageFile(file);
+    const code = extractInviteCode(raw);
+    if (!code) {
+      errEl.textContent = raw
+        ? 'Il QR Code trovato non è un codice invito Flux.'
+        : 'Nessun QR Code valido trovato nell\'immagine selezionata.';
+      errEl.hidden = false;
+      return;
+    }
+    document.getElementById('invite-code-input').value = code;
+    if (store.settings.chatSoundsEnabled !== false) {
+      playFluxSendSound();
+    }
+    await redeemInviteCode(code);
+  } catch (err) {
+    errEl.textContent = err.message || 'Errore lettura immagine QR.';
     errEl.hidden = false;
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Collega e avvia chat';
+    inviteQrUploadBtn.disabled = false;
   }
 });
 
@@ -1103,7 +1257,12 @@ document.getElementById('invite-generate-btn').addEventListener('click', async (
       method: 'POST',
       body: { label, ttlHours }
     });
-    codeEl.textContent = data.invite.code;
+    const code = data.invite.code;
+    lastGeneratedInviteCode = code;
+    codeEl.textContent = code;
+    const qrPayload = buildInviteQrPayload(code);
+    renderQRToCanvas(inviteQrCanvas, qrPayload, { pixelSize: 280 });
+    inviteQrShareBtn.hidden = typeof navigator.share !== 'function';
     box.hidden = false;
     document.getElementById('invite-label-input').value = '';
     await loadMyInvites();
@@ -1112,7 +1271,7 @@ document.getElementById('invite-generate-btn').addEventListener('click', async (
     errEl.hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Genera codice invito';
+    btn.textContent = 'Genera codice e QR Code';
   }
 });
 
@@ -1124,6 +1283,39 @@ document.getElementById('invite-copy-btn').addEventListener('click', async () =>
     showToast('Codice invito copiato!');
   } catch {
     showToast('Copia manualmente il codice mostrato.');
+  }
+});
+
+document.getElementById('invite-qr-download-btn').addEventListener('click', () => {
+  if (!lastGeneratedInviteCode || !inviteQrCanvas) return;
+  const link = document.createElement('a');
+  link.href = inviteQrCanvas.toDataURL('image/png');
+  link.download = `flux-invito-${lastGeneratedInviteCode.slice(-4).toLowerCase()}.png`;
+  link.click();
+  showToast('QR Code salvato!');
+});
+
+inviteQrShareBtn.addEventListener('click', async () => {
+  if (!lastGeneratedInviteCode || typeof navigator.share !== 'function') return;
+  try {
+    const blob = await new Promise((resolve) => inviteQrCanvas.toBlob(resolve, 'image/png'));
+    const file = blob ? new File([blob], `flux-invito-${lastGeneratedInviteCode.slice(-4).toLowerCase()}.png`, { type: 'image/png' }) : null;
+    if (file && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        title: 'Invito Flux',
+        text: `Codice invito: ${lastGeneratedInviteCode}`,
+        files: [file]
+      });
+    } else {
+      await navigator.share({
+        title: 'Invito Flux',
+        text: lastGeneratedInviteCode
+      });
+    }
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      showToast('Condivisione annullata o non supportata.');
+    }
   }
 });
 
