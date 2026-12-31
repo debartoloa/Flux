@@ -1528,6 +1528,13 @@ a {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.chat-version-pill:hover {
+  border-color: var(--accent-border);
+  color: var(--text-primary);
 }
 
 .chat-list-item {

@@ -245,11 +245,27 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
     document.getElementById('settings-install-btn')
   ].filter(Boolean);
 
-  const versionBadge = document.getElementById('version-badge');
+  const versionBadges = [
+    document.getElementById('version-badge'),
+    document.getElementById('chat-sidebar-version'),
+    document.getElementById('chat-header-version')
+  ].filter(Boolean);
   const versionLabel = document.getElementById('version-label');
   const updateToast = document.getElementById('update-toast');
   const updateNowBtn = document.getElementById('update-now-btn');
   const updateLaterBtn = document.getElementById('update-later-btn');
+
+  // Clean up one-shot cache-buster query param (`?u=...`) added by update reload
+  try {
+    const cleanUrl = new URL(window.location.href);
+    if (cleanUrl.searchParams.has('u')) {
+      cleanUrl.searchParams.delete('u');
+      const nextUrl = `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+  } catch {
+    // ignore
+  }
 
   if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -298,7 +314,6 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
 
   let waitingWorker = null;
   let activeReg = null;
-  let silentSyncTriggered = false;
   const updateTitleEl = updateToast ? updateToast.querySelector('.update-toast-text strong') : null;
 
   function showUpdateBanner(worker, targetVersion = null) {
@@ -314,6 +329,16 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
   function hideUpdateBanner() {
     waitingWorker = null;
     if (updateToast) updateToast.hidden = true;
+  }
+
+  function hardReloadFresh() {
+    try {
+      const next = new URL(window.location.href);
+      next.searchParams.set('u', String(Date.now()));
+      window.location.replace(next.toString());
+    } catch {
+      window.location.reload();
+    }
   }
 
   async function fetchServerVersion() {
@@ -342,8 +367,21 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
     if (reg) {
       activeReg = reg;
       watchInstallingWorker(reg);
+    }
 
-      // 1. Check waiting Service Worker (downloaded & installed, waiting to take over)
+    // 1. Authoritative live server check FIRST (/api/health, no-store).
+    //    Runs before any SW early-return so Edge/Safari never miss a deploy even when
+    //    the previous SW controller is older than APP_VERSION or still installing.
+    const serverVer = await fetchServerVersion();
+    const serverCmp = compareSemver(serverVer, APP_VERSION);
+    if (serverCmp !== null && serverCmp > 0) {
+      if (reg) reg.update().catch(() => {});
+      showUpdateBanner(reg?.waiting || null, serverVer);
+      return;
+    }
+
+    if (reg) {
+      // 2. Check waiting Service Worker (downloaded & installed, waiting to take over)
       if (reg.waiting) {
         let swVersion = await queryWorkerVersion(reg.waiting);
         if (!swVersion) {
@@ -352,6 +390,7 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
         }
         const cmp = compareSemver(swVersion, APP_VERSION);
         if (cmp !== null && cmp <= 0) {
+          // Page already has same or newer version via Network-First: promote SW silently
           hideUpdateBanner();
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           if (isManual) showToast(`Flux v${APP_VERSION} è già aggiornata.`);
@@ -361,7 +400,7 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
         return;
       }
 
-      // 2. Check active controller (handles another tab having already activated a newer SW)
+      // 3. Check active controller (handles another tab having already activated a newer SW)
       if (navigator.serviceWorker.controller) {
         const activeVer = await queryWorkerVersion(navigator.serviceWorker.controller);
         const cmp = compareSemver(activeVer, APP_VERSION);
@@ -370,25 +409,10 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
           return;
         }
         if (cmp !== null && cmp < 0) {
-          hideUpdateBanner();
-          if (!silentSyncTriggered) {
-            silentSyncTriggered = true;
-            reg.update().catch(() => {});
-          }
-          if (isManual) showToast(`Flux v${APP_VERSION} è già aggiornata.`);
-          return;
+          // Old SW controller behind Network-First page: silently trigger background SW catch-up
+          reg.update().catch(() => {});
         }
       }
-    }
-
-    // 3. Authoritative server version check (/api/health, no-store) — catches Edge/Safari
-    //    cases where SW update() resolved while still installing or was throttled.
-    const serverVer = await fetchServerVersion();
-    const serverCmp = compareSemver(serverVer, APP_VERSION);
-    if (serverCmp !== null && serverCmp > 0) {
-      if (reg) reg.update().catch(() => {});
-      showUpdateBanner(reg?.waiting || null, serverVer);
-      return;
     }
 
     hideUpdateBanner();
@@ -403,32 +427,36 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
       updateNowBtn.disabled = true;
       updateNowBtn.textContent = 'Aggiornamento...';
       try {
-        if (waitingWorker) {
-          waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-          setTimeout(() => {
-            if (userRequestedReload) window.location.reload();
-          }, 2200);
-          return;
-        }
-        if (activeReg) {
-          await activeReg.update().catch(() => {});
-          if (activeReg.waiting) {
-            activeReg.waiting.postMessage({ type: 'SKIP_WAITING' });
-            setTimeout(() => {
-              if (userRequestedReload) window.location.reload();
-            }, 2200);
-            return;
-          }
-        }
-        // Clear stale app caches before hard reload when server is ahead of SW
+        // Clear stale app caches first so Edge never serves cached assets on reload
         if ('caches' in window) {
           const keys = await caches.keys().catch(() => []);
           await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
         }
+        const candidate = (activeReg?.waiting && activeReg.waiting.state === 'installed')
+          ? activeReg.waiting
+          : (waitingWorker && waitingWorker.state === 'installed' ? waitingWorker : null);
+
+        if (candidate) {
+          candidate.postMessage({ type: 'SKIP_WAITING' });
+          setTimeout(() => {
+            if (userRequestedReload) hardReloadFresh();
+          }, 1800);
+          return;
+        }
+        if (activeReg) {
+          await activeReg.update().catch(() => {});
+          if (activeReg.waiting && activeReg.waiting.state === 'installed') {
+            activeReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            setTimeout(() => {
+              if (userRequestedReload) hardReloadFresh();
+            }, 1800);
+            return;
+          }
+        }
       } catch {
-        // Proceed to reload
+        // Proceed to fresh cache-busted reload
       }
-      window.location.reload();
+      hardReloadFresh();
     });
   }
 
@@ -441,7 +469,7 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (userRequestedReload) {
-        window.location.reload();
+        hardReloadFresh();
       }
     });
 
@@ -463,30 +491,31 @@ export function initPwa({ showToast, onForceStealthCover = () => {} }) {
 
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
-            reg.update().then(() => inspectRegistration(reg, false)).catch(() => {});
+            reg.update().catch(() => {}).finally(() => inspectRegistration(reg, false));
           }
         });
 
         setInterval(() => {
           if (document.visibilityState === 'visible') {
-            reg.update().then(() => inspectRegistration(reg, false)).catch(() => {});
+            reg.update().catch(() => {}).finally(() => inspectRegistration(reg, false));
           }
         }, 60000);
 
-        if (versionBadge) {
-          versionBadge.addEventListener('click', () => {
+        versionBadges.forEach((badge) => {
+          badge.addEventListener('click', () => {
             reg.update()
-              .then(() => inspectRegistration(reg, true))
-              .catch(() => showToast('Impossibile verificare aggiornamenti offline.'));
+              .catch(() => {})
+              .finally(() => inspectRegistration(reg, true));
           });
-        }
+        });
       })
       .catch((err) => {
         console.warn('SW registration failed:', err);
+        inspectRegistration(null, false);
       });
-  } else if (versionBadge) {
-    versionBadge.addEventListener('click', () => {
-      showToast(`Flux v${APP_VERSION}`);
+  } else {
+    versionBadges.forEach((badge) => {
+      badge.addEventListener('click', () => inspectRegistration(null, true));
     });
   }
 }

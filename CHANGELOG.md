@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.3] - 2026-12-31
+
+### Fixed
+- **Root-Cause Fix for Edge Auto-Update (`public/js/pwa.js`, `public/sw.js`):**
+  - Removed the early `return` on `activeVer < APP_VERSION` that previously skipped the `/api/health` version check whenever Edge's SW controller trailed a Network-First page load.
+  - Moved the authoritative `GET /api/health` (`cache: 'no-store'`) SemVer check to **step 1** of `inspectRegistration`.
+  - Used `new Request(req, { cache: 'no-cache' })` for HTML/JS/CSS app-shell fetches in `sw.js`, cleared stale caches and used a one-shot cache-busted navigation (`?u=<ts>`, stripped cleanly on load) on **Aggiorna ora**, and made the chat version pills clickable to trigger manual update checks from inside Chat.
+
 ## [0.13.2] - 2026-12-31
 
 ### Fixed
