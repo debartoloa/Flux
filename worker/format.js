@@ -87,6 +87,7 @@ export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVau
     createdAt: row.created_at
   };
   if (includePrivateVault) {
+    base.role = row.role || 'USER';
     base.hasKeyVault = Boolean(row.encrypted_key_vault);
     base.encryptedKeyVault = encryptedKeyVault;
   }

@@ -1211,11 +1211,14 @@ async function loadMyInvites() {
       const exp = new Date(inv.expiresAt).toLocaleString('it-IT', {
         day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
       });
+      const reusableMeta = inv.reusable
+        ? `Multi-uso (${inv.useCount || 0} utilizzi) · Scade: ${exp}`
+        : `Scade: ${exp}`;
       return `
         <div class="invite-row">
           <div>
-            <strong>${inv.label || 'Invito monouso'}</strong>
-            <div class="muted-text" style="font-size:12px;">Scade: ${exp}</div>
+            <strong>${inv.label || (inv.reusable ? 'Invito multi-uso' : 'Invito monouso')}</strong>
+            <div class="muted-text" style="font-size:12px;">${reusableMeta}</div>
           </div>
           <div class="btn-row">
             <span class="invite-status-pill ${inv.status === 'active' ? 'is-active' : ''}">${statusLabels[inv.status] || inv.status}</span>
@@ -1936,6 +1939,7 @@ document.getElementById('avatar-remove-btn')?.addEventListener('click', async ()
 document.getElementById('me-avatar')?.addEventListener('click', () => {
   syncSettingsUi();
   document.getElementById('settings-profile-msg').hidden = true;
+  refreshSuperAdminPanel();
   openModal('modal-settings');
 });
 
@@ -1953,7 +1957,198 @@ document.getElementById('peer-avatar')?.addEventListener('click', () => {
 document.getElementById('open-settings-btn').addEventListener('click', () => {
   syncSettingsUi();
   document.getElementById('settings-profile-msg').hidden = true;
+  refreshSuperAdminPanel();
   openModal('modal-settings');
+});
+
+// ==================== SUPERADMIN TECHNICAL PANEL ====================
+const superAdminSection = document.getElementById('settings-superadmin-section');
+
+async function loadAdminUsers() {
+  const listEl = document.getElementById('admin-users-list');
+  const errEl = document.getElementById('admin-users-error');
+  if (!listEl || !errEl) return;
+  errEl.hidden = true;
+  listEl.innerHTML = '<div class="loading-inline"><span class="spinner"></span><span>Caricamento utenti...</span></div>';
+  try {
+    const data = await apiRequest('/api/admin/users');
+    document.getElementById('admin-stat-users').textContent = String(data.stats?.totalUsers ?? 0);
+    document.getElementById('admin-stat-convs').textContent = String(data.stats?.totalConversations ?? 0);
+    document.getElementById('admin-stat-msgs').textContent = String(data.stats?.totalMessages ?? 0);
+
+    const users = data.users || [];
+    if (users.length === 0) {
+      listEl.innerHTML = '<div class="loading-inline">Nessun utente registrato.</div>';
+      return;
+    }
+
+    listEl.innerHTML = users.map((u) => {
+      const isMe = u.id === store.user?.id;
+      const roleTag = u.role === 'SUPERADMIN' ? '<span class="superadmin-badge">SUPERADMIN</span>' : '';
+      const safeName = (u.displayName || u.username).replace(/[<>&"]/g, '');
+      const safeUser = (u.username || '').replace(/[<>&"]/g, '');
+      return `
+        <div class="admin-user-row">
+          <div class="admin-user-top">
+            <div>
+              <strong>${safeName}</strong> <span class="muted-text">@${safeUser}</span> ${roleTag}
+              <div class="muted-text" style="font-size:11.5px;">Sessioni: ${u.activeSessions} · Push: ${u.pushDevices} · Vault: ${u.hasKeyVault ? 'Sì' : 'No'}</div>
+            </div>
+          </div>
+          <div class="admin-user-actions">
+            <button type="button" class="btn-secondary btn-xs" data-admin-reset="${u.id}" data-admin-username="${safeUser}">Reset password</button>
+            ${!isMe ? `<button type="button" class="btn-secondary btn-xs" data-admin-revoke="${u.id}" data-admin-username="${safeUser}">Revoca sessioni</button>` : ''}
+            ${!isMe ? `<button type="button" class="btn-warning btn-xs" data-admin-delete="${u.id}" data-admin-username="${safeUser}">Elimina</button>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+
+    listEl.querySelectorAll('[data-admin-reset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uname = btn.dataset.adminUsername;
+        const newPassword = window.prompt(`Inserisci la nuova password (min 8 caratteri) per @${uname}:`);
+        if (newPassword === null) return;
+        if (newPassword.length < 8) {
+          showToast('La password deve avere almeno 8 caratteri.');
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminReset)}/reset-password`, {
+            method: 'POST',
+            body: { newPassword }
+          });
+          showToast(`Password aggiornata e sessioni revocate per @${uname}.`);
+          await loadAdminUsers();
+        } catch (err) {
+          errEl.textContent = err.message || 'Errore reset password.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-admin-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uname = btn.dataset.adminUsername;
+        btn.disabled = true;
+        try {
+          const res = await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminRevoke)}/revoke-sessions`, {
+            method: 'POST'
+          });
+          showToast(`Revocate ${res.revoked || 0} sessioni per @${uname}.`);
+          await loadAdminUsers();
+        } catch (err) {
+          errEl.textContent = err.message || 'Errore revoca sessioni.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-admin-delete]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const uname = btn.dataset.adminUsername;
+        if (!window.confirm(`Eliminare definitivamente l'account @${uname} e tutte le sue conversazioni?`)) return;
+        btn.disabled = true;
+        try {
+          await apiRequest(`/api/admin/users/${encodeURIComponent(btn.dataset.adminDelete)}`, {
+            method: 'DELETE'
+          });
+          showToast(`Account @${uname} eliminato.`);
+          await loadAdminUsers();
+        } catch (err) {
+          errEl.textContent = err.message || 'Errore eliminazione account.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    errEl.textContent = err.message || 'Impossibile caricare la lista utenti.';
+    errEl.hidden = false;
+    listEl.innerHTML = '';
+  }
+}
+
+function refreshSuperAdminPanel() {
+  if (!superAdminSection) return;
+  const isAdmin = store.user?.role === 'SUPERADMIN';
+  superAdminSection.hidden = !isAdmin;
+  if (isAdmin) {
+    loadAdminUsers();
+  }
+}
+
+document.getElementById('admin-refresh-users-btn')?.addEventListener('click', () => loadAdminUsers());
+
+document.getElementById('admin-custom-invite-btn')?.addEventListener('click', async () => {
+  const input = document.getElementById('admin-custom-invite-code');
+  const btn = document.getElementById('admin-custom-invite-btn');
+  const msgEl = document.getElementById('admin-custom-invite-msg');
+  const errEl = document.getElementById('admin-custom-invite-error');
+  msgEl.hidden = true;
+  errEl.hidden = true;
+  const code = input.value.trim();
+  if (!code) {
+    errEl.textContent = 'Inserisci un codice personalizzato (es. FLUX-0000-0000-0000).';
+    errEl.hidden = false;
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Salvataggio...';
+  try {
+    const res = await apiRequest('/api/admin/invites/custom', {
+      method: 'POST',
+      body: { code, reusable: true, label: 'Invito Super Tecnico (multi-uso)' }
+    });
+    msgEl.textContent = `Codice multi-uso attivo: ${res.invite.code} (visibile anche in "I tuoi inviti" per revocarlo).`;
+    msgEl.hidden = false;
+    showToast(`Codice multi-uso ${res.invite.code} attivato!`);
+  } catch (err) {
+    errEl.textContent = err.message || 'Errore creazione codice personalizzato.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Crea / Aggiorna';
+  }
+});
+
+document.getElementById('admin-rotate-pw-btn')?.addEventListener('click', async () => {
+  const curEl = document.getElementById('admin-current-pw');
+  const newEl = document.getElementById('admin-new-pw');
+  const btn = document.getElementById('admin-rotate-pw-btn');
+  const msgEl = document.getElementById('admin-rotate-msg');
+  const errEl = document.getElementById('admin-rotate-error');
+  msgEl.hidden = true;
+  errEl.hidden = true;
+  if (newEl.value.length < 8) {
+    errEl.textContent = 'La nuova Super Password deve avere almeno 8 caratteri.';
+    errEl.hidden = false;
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Aggiornamento...';
+  try {
+    await apiRequest('/api/admin/rotate-password', {
+      method: 'POST',
+      body: { currentPassword: curEl.value, newPassword: newEl.value }
+    });
+    curEl.value = '';
+    newEl.value = '';
+    msgEl.textContent = 'Super Password Tecnica aggiornata (tutte le altre sessioni sono state revocate).';
+    msgEl.hidden = false;
+    showToast('Super Password aggiornata!');
+  } catch (err) {
+    errEl.textContent = err.message || 'Errore rotazione Super Password.';
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Aggiorna Super Password';
+  }
 });
 
 document.getElementById('settings-save-profile-btn').addEventListener('click', async () => {

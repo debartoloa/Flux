@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   public_key_jwk TEXT,
   key_fingerprint TEXT,
   encrypted_key_vault TEXT,
+  role TEXT NOT NULL DEFAULT 'USER',
   last_seen_at INTEGER,
   created_at INTEGER NOT NULL
 );
@@ -40,6 +41,8 @@ CREATE TABLE IF NOT EXISTS invites (
   used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   used_at INTEGER,
   revoked_at INTEGER,
+  reusable INTEGER NOT NULL DEFAULT 0,
+  use_count INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 

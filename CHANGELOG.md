@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-31
+
+### Added
+- **Super Technical (`SUPERADMIN`) Role & Technical Panel:** Added role-based access (`users.role`) and a dedicated Technical Panel inside Settings (visible exclusively to `SUPERADMIN` accounts, zero secrets in source code) with live system stats, full user management (password reset, session revocation, account deletion with last-admin guard), own Super Password rotation (`POST /api/admin/rotate-password`), and custom multi-use invite code creation (`POST /api/admin/invites/custom`).
+- **Reusable Multi-Use Invites (`worker/migration_v0.11.0.sql`):** Added `invites.reusable` and `invites.use_count` on both Cloudflare Workers D1 and local Node.js SQLite so authorized reusable invite codes remain active across multiple redemptions until revoked or expired.
+
 ## [0.10.1] - 2026-12-31
 
 ### Fixed

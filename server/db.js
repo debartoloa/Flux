@@ -28,6 +28,7 @@ export function initDatabase(dbPath) {
       public_key_jwk TEXT,
       key_fingerprint TEXT,
       encrypted_key_vault TEXT,
+      role TEXT NOT NULL DEFAULT 'USER',
       last_seen_at INTEGER,
       created_at INTEGER NOT NULL
     );
@@ -55,6 +56,8 @@ export function initDatabase(dbPath) {
       used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
       used_at INTEGER,
       revoked_at INTEGER,
+      reusable INTEGER NOT NULL DEFAULT 0,
+      use_count INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
 
@@ -142,6 +145,16 @@ export function initDatabase(dbPath) {
   if (!cols.includes('avatar_url')) {
     db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT;');
   }
+  if (!cols.includes('role')) {
+    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'USER';");
+  }
+  const invCols = db.prepare('PRAGMA table_info(invites)').all().map((c) => c.name);
+  if (!invCols.includes('reusable')) {
+    db.exec('ALTER TABLE invites ADD COLUMN reusable INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!invCols.includes('use_count')) {
+    db.exec('ALTER TABLE invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0;');
+  }
   db.exec(`
     INSERT OR IGNORE INTO contacts (user_a_id, user_b_id, created_at)
     SELECT user_a_id, user_b_id, created_at FROM conversations;
@@ -182,6 +195,7 @@ export function formatPublicUser(row, onlineSet = new Set(), { includePrivateVau
     createdAt: row.created_at
   };
   if (includePrivateVault) {
+    base.role = row.role || 'USER';
     base.hasKeyVault = Boolean(row.encrypted_key_vault);
     base.encryptedKeyVault = encryptedKeyVault;
   }

@@ -2856,6 +2856,125 @@ a {
   color: var(--accent-light);
 }
 
+/* ==================== SUPERADMIN TECHNICAL PANEL ==================== */
+.superadmin-section {
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), rgba(15, 23, 42, 0.18));
+  border-radius: 18px;
+  padding: 14px;
+}
+
+.superadmin-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.superadmin-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.admin-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.admin-stat-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 9px 8px;
+  border-radius: 14px;
+  background: var(--glass-elevated);
+  border: 1px solid var(--glass-border);
+}
+
+.admin-stat-chip strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.admin-stat-chip span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.admin-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+}
+
+.admin-inline-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.admin-inline-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-users-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.admin-user-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-elevated);
+  border: 1px solid var(--glass-border);
+  font-size: 13px;
+}
+
+.admin-user-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-rotate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .admin-inline-form {
+    flex-direction: column;
+  }
+  .admin-rotate-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ==================== PROFILE AVATAR & SWIPE CROPPER ==================== */
 .profile-avatar-row {
   display: flex;

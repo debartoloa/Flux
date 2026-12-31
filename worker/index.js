@@ -25,7 +25,7 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.11.0';
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
@@ -443,7 +443,7 @@ export default {
         if (method === 'GET' && pathname === '/api/invites') {
           const now = Date.now();
           const res = await env.DB.prepare(`
-            SELECT id, label, expires_at, used_at, revoked_at, created_at
+            SELECT id, label, expires_at, used_at, revoked_at, reusable, use_count, created_at
             FROM invites
             WHERE creator_id = ?
             ORDER BY created_at DESC
@@ -451,14 +451,17 @@ export default {
           `).bind(user.id).all();
 
           const invites = (res.results || []).map((r) => {
+            const isReusable = Boolean(r.reusable);
             let status = 'active';
             if (r.revoked_at) status = 'revoked';
-            else if (r.used_at) status = 'used';
+            else if (!isReusable && r.used_at) status = 'used';
             else if (r.expires_at <= now) status = 'expired';
             return {
               id: r.id,
               label: r.label || '',
               status,
+              reusable: isReusable,
+              useCount: Number(r.use_count || 0),
               expiresAt: r.expires_at,
               usedAt: r.used_at || null,
               revokedAt: r.revoked_at || null,
@@ -515,7 +518,7 @@ export default {
           const now = Date.now();
           const res = await env.DB.prepare(`
             UPDATE invites SET revoked_at = ?
-            WHERE id = ? AND creator_id = ? AND used_at IS NULL AND revoked_at IS NULL
+            WHERE id = ? AND creator_id = ? AND revoked_at IS NULL AND (used_at IS NULL OR reusable = 1)
           `).bind(now, inviteId, user.id).run();
 
           if (!res.meta?.changes) {
@@ -538,7 +541,8 @@ export default {
           ).bind(codeHash).first();
 
           const now = Date.now();
-          if (!invite || invite.revoked_at || invite.used_at || invite.expires_at <= now) {
+          const isReusable = Boolean(invite?.reusable);
+          if (!invite || invite.revoked_at || (!isReusable && invite.used_at) || invite.expires_at <= now) {
             return jsonResponse(404, { error: 'Codice invito non valido, già utilizzato o scaduto.' });
           }
 
@@ -546,14 +550,21 @@ export default {
             return jsonResponse(400, { error: 'Non puoi riscattare un codice invito generato da te.' });
           }
 
-          // Atomic single-use claim
-          const claim = await env.DB.prepare(`
-            UPDATE invites SET used_by = ?, used_at = ?
-            WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-          `).bind(user.id, now, invite.id, now).run();
+          if (isReusable) {
+            await env.DB.prepare(`
+              UPDATE invites SET used_by = ?, used_at = ?, use_count = COALESCE(use_count, 0) + 1
+              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+            `).bind(user.id, now, invite.id, now).run();
+          } else {
+            // Atomic single-use claim
+            const claim = await env.DB.prepare(`
+              UPDATE invites SET used_by = ?, used_at = ?, use_count = 1
+              WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+            `).bind(user.id, now, invite.id, now).run();
 
-          if (!claim.meta?.changes) {
-            return jsonResponse(409, { error: 'Questo codice invito è già stato utilizzato.' });
+            if (!claim.meta?.changes) {
+              return jsonResponse(409, { error: 'Questo codice invito è già stato utilizzato.' });
+            }
           }
 
           const peerRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(invite.creator_id).first();
@@ -954,6 +965,173 @@ export default {
           });
 
           return new Response(stream, { status: 200, headers: responseHeaders });
+        }
+
+        // ==================== SUPERADMIN TECHNICAL ENDPOINTS ====================
+        if (pathname.startsWith('/api/admin/')) {
+          if (user.role !== 'SUPERADMIN') {
+            return jsonResponse(403, { error: 'Accesso riservato al Super Tecnico.' });
+          }
+
+          // GET /api/admin/users
+          if (method === 'GET' && pathname === '/api/admin/users') {
+            const now = Date.now();
+            const usersRes = await env.DB.prepare(`
+              SELECT
+                u.id, u.username, u.display_name, u.role, u.last_seen_at, u.created_at,
+                (u.encrypted_key_vault IS NOT NULL) AS has_key_vault,
+                (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS active_sessions,
+                (SELECT COUNT(*) FROM push_subscriptions p WHERE p.user_id = u.id) AS push_devices
+              FROM users u
+              ORDER BY CASE WHEN u.role = 'SUPERADMIN' THEN 0 ELSE 1 END, u.created_at DESC
+            `).bind(now).all();
+            const convCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM conversations').first();
+            const msgCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM messages').first();
+
+            return jsonResponse(200, {
+              users: (usersRes.results || []).map((r) => ({
+                id: r.id,
+                username: r.username,
+                displayName: r.display_name,
+                role: r.role || 'USER',
+                lastSeenAt: r.last_seen_at || null,
+                createdAt: r.created_at,
+                hasKeyVault: Boolean(r.has_key_vault),
+                activeSessions: Number(r.active_sessions || 0),
+                pushDevices: Number(r.push_devices || 0)
+              })),
+              stats: {
+                totalUsers: (usersRes.results || []).length,
+                totalConversations: Number(convCnt?.cnt || 0),
+                totalMessages: Number(msgCnt?.cnt || 0)
+              }
+            });
+          }
+
+          // POST /api/admin/users/:id/reset-password
+          const resetPwMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
+          if (method === 'POST' && resetPwMatch) {
+            const targetId = decodeURIComponent(resetPwMatch[1]);
+            const body = await readJson(request);
+            const newPassword = String(body?.newPassword || '');
+            if (newPassword.length < 8) {
+              return jsonResponse(400, { error: 'La nuova password deve avere almeno 8 caratteri.' });
+            }
+            const target = await env.DB.prepare('SELECT id, username FROM users WHERE id = ?').bind(targetId).first();
+            if (!target) return jsonResponse(404, { error: 'Utente non trovato.' });
+
+            const { salt, hash } = await hashPassword(newPassword);
+            await env.DB.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?')
+              .bind(hash, salt, targetId).run();
+            await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+            return jsonResponse(200, { ok: true, username: target.username });
+          }
+
+          // POST /api/admin/users/:id/revoke-sessions
+          const revokeSessMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/revoke-sessions$/);
+          if (method === 'POST' && revokeSessMatch) {
+            const targetId = decodeURIComponent(revokeSessMatch[1]);
+            if (targetId === user.id) {
+              return jsonResponse(400, { error: 'Usa il pulsante Esci per chiudere la tua sessione attuale.' });
+            }
+            const res = await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+            return jsonResponse(200, { ok: true, revoked: Number(res.meta?.changes || 0) });
+          }
+
+          // DELETE /api/admin/users/:id
+          const delUserMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+          if (method === 'DELETE' && delUserMatch) {
+            const targetId = decodeURIComponent(delUserMatch[1]);
+            if (targetId === user.id) {
+              return jsonResponse(400, { error: 'Non puoi eliminare il tuo stesso account Super Tecnico.' });
+            }
+            const target = await env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(targetId).first();
+            if (!target) return jsonResponse(404, { error: 'Utente non trovato.' });
+            if (target.role === 'SUPERADMIN') {
+              const cnt = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'SUPERADMIN'").first();
+              if (Number(cnt?.cnt || 0) <= 1) {
+                return jsonResponse(400, { error: 'Impossibile eliminare l\'ultimo account Super Tecnico.' });
+              }
+            }
+            if (env.ATTACHMENTS) {
+              const attRows = await env.DB.prepare(`
+                SELECT a.stored_name FROM attachments a
+                JOIN conversations c ON c.id = a.conversation_id
+                WHERE c.user_a_id = ? OR c.user_b_id = ?
+              `).bind(targetId, targetId).all();
+              for (const row of (attRows.results || [])) {
+                if (row.stored_name) await env.ATTACHMENTS.delete(row.stored_name).catch(() => {});
+              }
+            }
+            await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+            return jsonResponse(200, { ok: true });
+          }
+
+          // POST /api/admin/rotate-password (rotate own SUPERADMIN password, keep current session)
+          if (method === 'POST' && pathname === '/api/admin/rotate-password') {
+            const body = await readJson(request);
+            const currentPassword = String(body?.currentPassword || '');
+            const newPassword = String(body?.newPassword || '');
+            if (newPassword.length < 8) {
+              return jsonResponse(400, { error: 'La nuova Super Password deve avere almeno 8 caratteri.' });
+            }
+            const ok = await verifyPassword(currentPassword, user.password_salt, user.password_hash);
+            if (!ok) {
+              return jsonResponse(401, { error: 'Password attuale non corretta.' });
+            }
+            const { salt, hash } = await hashPassword(newPassword);
+            await env.DB.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?')
+              .bind(hash, salt, user.id).run();
+            const currentTokenHash = await sha256Hex(token);
+            await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
+              .bind(user.id, currentTokenHash).run();
+            return jsonResponse(200, { ok: true });
+          }
+
+          // POST /api/admin/invites/custom (create custom & optionally multi-use invite)
+          if (method === 'POST' && pathname === '/api/admin/invites/custom') {
+            const body = await readJson(request) || {};
+            const rawCode = String(body.code || '').trim().toUpperCase();
+            const normalized = normalizeInviteCode(rawCode);
+            if (normalized.length < 8 || normalized.length > 24) {
+              return jsonResponse(400, { error: 'Il codice personalizzato deve contenere tra 8 e 24 caratteri alfanumerici (es. FLUX-0000-0000-0000).' });
+            }
+            const canonicalCode = rawCode.startsWith('FLUX-')
+              ? rawCode
+              : `FLUX-${normalized.slice(0, 4)}-${normalized.slice(4, 8)}-${normalized.slice(8, 12)}${normalized.length > 12 ? '-' + normalized.slice(12) : ''}`;
+            const codeHash = await sha256Hex(`flux-invite:${normalized}`);
+            const reusable = body.reusable !== false ? 1 : 0;
+            const label = String(body.label || (reusable ? 'Invito Super Tecnico (multi-uso)' : 'Invito Super Tecnico')).trim().slice(0, 48);
+            const ttlHours = Math.min(Math.max(Number(body.ttlHours || 87600), 1), 87600); // up to 10 years
+            const now = Date.now();
+            const expiresAt = now + ttlHours * 60 * 60 * 1000;
+            const id = crypto.randomUUID();
+
+            // Replace any previous invite with the same code hash owned by this SUPERADMIN
+            await env.DB.prepare('DELETE FROM invites WHERE code_hash = ? AND creator_id = ?').bind(codeHash, user.id).run();
+            try {
+              await env.DB.prepare(`
+                INSERT INTO invites (id, code_hash, creator_id, label, expires_at, reusable, use_count, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+              `).bind(id, codeHash, user.id, label, expiresAt, reusable, now).run();
+            } catch {
+              return jsonResponse(409, { error: 'Questo codice invito è già registrato da un altro utente.' });
+            }
+
+            return jsonResponse(201, {
+              invite: {
+                id,
+                code: canonicalCode,
+                label,
+                reusable: Boolean(reusable),
+                status: 'active',
+                expiresAt,
+                createdAt: now
+              }
+            });
+          }
+
+          return jsonResponse(404, { error: 'Admin endpoint not found.' });
         }
 
         return jsonResponse(404, { error: 'API endpoint not found.' });
