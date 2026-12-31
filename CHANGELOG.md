@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-31
+
+### Changed
+- **E2EE Security Modal Copy:** Updated the unencrypted attachments notice in `#modal-e2ee` to explicitly mention voice messages alongside images, PDFs, and generic files.
+
 ## [0.15.0] - 2026-12-31
 
 ### Added
