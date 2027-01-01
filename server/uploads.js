@@ -163,6 +163,12 @@ export function handleAttachmentDownload(req, res, db, user, uploadDir, attachme
     return;
   }
 
+  if (row.purged_at) {
+    res.writeHead(410, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Media scaduto sul server (disponibile solo sui dispositivi che lo hanno già salvato).' }));
+    return;
+  }
+
   const safeStored = path.basename(row.stored_name);
   const fullPath = path.join(uploadDir, safeStored);
   if (!fs.existsSync(fullPath)) {

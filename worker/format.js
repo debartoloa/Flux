@@ -6,6 +6,7 @@ export const MESSAGE_SELECT_SQL = `
     a.original_name AS att_original_name,
     a.mime_type AS att_mime_type,
     a.size_bytes AS att_size_bytes,
+    a.purged_at AS att_purged_at,
     a.created_at AS att_created_at
   FROM messages m
   LEFT JOIN attachments a ON a.id = m.attachment_id
@@ -102,6 +103,7 @@ export function formatAttachment(row) {
     originalName: row.att_original_name,
     mimeType: row.att_mime_type,
     sizeBytes: row.att_size_bytes,
+    purgedAt: row.att_purged_at || null,
     createdAt: row.att_created_at,
     url: `/api/attachments/${row.attachment_id}`
   };

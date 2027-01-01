@@ -78,6 +78,7 @@ export function initDatabase(dbPath) {
       stored_name TEXT NOT NULL,
       mime_type TEXT NOT NULL,
       size_bytes INTEGER NOT NULL,
+      purged_at INTEGER,
       created_at INTEGER NOT NULL
     );
 
@@ -162,6 +163,10 @@ export function initDatabase(dbPath) {
   if (!invCols.includes('use_count')) {
     db.exec('ALTER TABLE invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0;');
   }
+  const attCols = db.prepare('PRAGMA table_info(attachments)').all().map((c) => c.name);
+  if (!attCols.includes('purged_at')) {
+    db.exec('ALTER TABLE attachments ADD COLUMN purged_at INTEGER;');
+  }
   db.exec(`
     INSERT OR IGNORE INTO contacts (user_a_id, user_b_id, created_at)
     SELECT user_a_id, user_b_id, created_at FROM conversations;
@@ -238,6 +243,7 @@ export function formatAttachment(row) {
     originalName: row.att_original_name,
     mimeType: row.att_mime_type,
     sizeBytes: row.att_size_bytes,
+    purgedAt: row.att_purged_at || null,
     createdAt: row.att_created_at,
     url: `/api/attachments/${row.attachment_id}`
   };
@@ -273,6 +279,7 @@ export const MESSAGE_SELECT_SQL = `
     a.original_name AS att_original_name,
     a.mime_type AS att_mime_type,
     a.size_bytes AS att_size_bytes,
+    a.purged_at AS att_purged_at,
     a.created_at AS att_created_at
   FROM messages m
   LEFT JOIN attachments a ON a.id = m.attachment_id

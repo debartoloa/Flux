@@ -34,7 +34,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const APP_VERSION = '0.15.1';
+const APP_VERSION = '0.16.0';
+const DEFAULT_MEDIA_TTL_DAYS = 30;
 const MAX_ACTIVE_INVITES = 10;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -1031,7 +1032,7 @@ export function createFluxServer(options = {}) {
               LIMIT 50
             `).all();
             const msgCnt = db.prepare('SELECT COUNT(*) AS cnt FROM messages').get();
-            const attStats = db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments').get();
+            const attStats = db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments WHERE purged_at IS NULL').get();
             const pushCnt = db.prepare('SELECT COUNT(*) AS cnt FROM push_subscriptions').get();
 
             sendJson(res, 200, {
@@ -1175,6 +1176,25 @@ export function createFluxServer(options = {}) {
             const currentTokenHash = hashToken(token);
             db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(user.id, currentTokenHash);
             sendJson(res, 200, { ok: true });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/admin/storage/purge-expired') {
+            const body = await readJsonBody(req);
+            const days = body?.days !== undefined ? Math.max(0, Number(body.days)) : DEFAULT_MEDIA_TTL_DAYS;
+            const now = Date.now();
+            const cutoff = now - days * 24 * 60 * 60 * 1000;
+            const expired = db.prepare('SELECT id, stored_name, size_bytes FROM attachments WHERE purged_at IS NULL AND created_at < ? LIMIT 60').all(cutoff);
+            let purgedCount = 0;
+            let freedBytes = 0;
+            for (const row of expired) {
+              const p = path.join(uploadDir, path.basename(row.stored_name));
+              if (fs.existsSync(p)) fs.unlink(p, () => {});
+              db.prepare('UPDATE attachments SET purged_at = ? WHERE id = ?').run(now, row.id);
+              purgedCount++;
+              freedBytes += Number(row.size_bytes || 0);
+            }
+            sendJson(res, 200, { ok: true, purgedCount, freedBytes, ttlDays: days });
             return;
           }
 

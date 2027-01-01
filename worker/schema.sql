@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS attachments (
   stored_name TEXT NOT NULL,
   mime_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
+  purged_at INTEGER,
   created_at INTEGER NOT NULL
 );
 
@@ -134,3 +135,6 @@ CREATE INDEX IF NOT EXISTS idx_invites_creator
 
 CREATE INDEX IF NOT EXISTS idx_push_subs_user
   ON push_subscriptions(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_created_purged
+  ON attachments(purged_at, created_at);

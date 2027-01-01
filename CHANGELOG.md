@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2027-01-01
+
+### Added
+- **Hybrid Local Media Cache (`public/js/media-cache.js`):** Images, voice messages, and attachments are now cached locally in IndexedDB (`flux_media_v1`) immediately on upload (sender) and on first open/play (recipient), enabling instant offline playback/viewing and zero redundant server downloads. Automatically cleans conversation media on clear/delete, with live local cache size & **Svuota cache locale** control in Settings → *Opzioni avanzate*.
+- **Automatic 30-Day Server Media Expiration (`worker/migration_v0.16.0.sql`, `worker/index.js`, `server/server.js`):** Heavy binary payloads (`attachment_chunks` in D1 / R2 objects / disk files) older than 30 days (configurable via `MEDIA_TTL_DAYS`) are automatically purged while keeping lightweight metadata (`attachments.purged_at`) and returning `410 Gone` gracefully for uncached devices — keeping Cloudflare D1 lean while E2EE text history remains permanently synced across devices.
+- **Super Technical Storage Cleanup (`POST /api/admin/storage/purge-expired`):** Added a **Pulisci media >30gg** button in the Super Technical workspace header for on-demand server storage cleanup.
+
 ## [0.15.1] - 2026-12-31
 
 ### Changed

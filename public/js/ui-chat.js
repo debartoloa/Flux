@@ -1,4 +1,5 @@
 import { buildAttachmentUrl } from './api.js';
+import { resolveLocalMediaUrl } from './media-cache.js';
 import { store } from './state.js';
 
 export function formatTime(ts) {
@@ -342,22 +343,22 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
 
       if (mime.startsWith('image/')) {
         attachmentHtml = `
-          <div class="att-image-wrap" data-preview-type="image" data-url="${escapeHtml(previewUrl)}" data-dl="${escapeHtml(downloadUrl)}" data-name="${escapeHtml(att.originalName)}">
-            <img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(att.originalName)}" loading="lazy">
+          <div class="att-image-wrap" data-att-id="${escapeHtml(att.id)}" data-preview-type="image" data-url="${escapeHtml(previewUrl)}" data-dl="${escapeHtml(downloadUrl)}" data-name="${escapeHtml(att.originalName)}">
+            <img data-local-img="${escapeHtml(att.id)}" alt="${escapeHtml(att.originalName)}" loading="lazy">
           </div>
           <div class="att-card" style="padding:6px 8px;">
             <div class="att-info">
               <div class="att-name">${escapeHtml(att.originalName)}</div>
-              <div class="att-size">${escapeHtml(formatFileSize(att.sizeBytes))} · non cifrato</div>
+              <div class="att-size">${escapeHtml(formatFileSize(att.sizeBytes))} · salvato in locale</div>
             </div>
-            <a class="btn-secondary btn-xs" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(att.originalName)}">Scarica</a>
+            <a class="btn-secondary btn-xs" data-local-dl="${escapeHtml(att.id)}" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(att.originalName)}">Scarica</a>
           </div>`;
       } else if (mime.startsWith('audio/')) {
         const bars = buildVoiceBarHeights(att.id, 28);
         const hintSec = parseVoiceDurationHint(att.originalName);
         const initialTime = hintSec ? formatVoiceSec(hintSec) : '0:00';
         attachmentHtml = `
-          <div class="voice-player" data-voice-url="${escapeHtml(previewUrl)}" data-voice-hint="${hintSec || 0}">
+          <div class="voice-player" data-att-id="${escapeHtml(att.id)}" data-voice-url="${escapeHtml(previewUrl)}" data-voice-hint="${hintSec || 0}">
             <button type="button" class="voice-play-btn" aria-label="Riproduci messaggio vocale">
               <svg class="voice-icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
@@ -439,6 +440,36 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
     });
   });
 
+  // Build attachment lookup for local IndexedDB hydration
+  const attById = new Map();
+  for (const m of msgs) {
+    if (m.attachment?.id) attById.set(m.attachment.id, m.attachment);
+  }
+
+  // Hydrate images from local IndexedDB cache (or fetch & cache once)
+  listEl.querySelectorAll('img[data-local-img]').forEach((imgEl) => {
+    const attId = imgEl.dataset.localImg;
+    const att = attById.get(attId);
+    const wrap = imgEl.closest('.att-image-wrap');
+    const remoteUrl = wrap?.dataset.url || buildAttachmentUrl(attId, 'preview');
+    resolveLocalMediaUrl(att, remoteUrl).then(({ url, expired }) => {
+      if (expired || !url) {
+        if (wrap) {
+          wrap.removeAttribute('data-preview-type');
+          wrap.innerHTML = '<div class="muted-text" style="padding:14px;font-size:12px;text-align:center;">Media scaduto sul server</div>';
+        }
+        return;
+      }
+      imgEl.src = url;
+      if (wrap) {
+        wrap.dataset.url = url;
+        wrap.dataset.dl = url;
+      }
+      const dlLink = listEl.querySelector(`a[data-local-dl="${CSS.escape(attId)}"]`);
+      if (dlLink) dlLink.href = url;
+    });
+  });
+
   listEl.querySelectorAll('[data-preview-type]').forEach((el) => {
     el.addEventListener('click', () => {
       onOpenLightbox({
@@ -450,10 +481,12 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
     });
   });
 
-  // Bind custom Liquid Glass voice message players
+  // Bind custom Liquid Glass voice message players (local-first IndexedDB cache)
   const SPEEDS = [1, 1.5, 2];
   listEl.querySelectorAll('.voice-player').forEach((playerEl) => {
-    const url = playerEl.dataset.voiceUrl;
+    const attId = playerEl.dataset.attId;
+    const att = attById.get(attId);
+    const remoteUrl = playerEl.dataset.voiceUrl;
     const hintSec = Number(playerEl.dataset.voiceHint || 0);
     const playBtn = playerEl.querySelector('.voice-play-btn');
     const playIcon = playerEl.querySelector('.voice-icon-play');
@@ -464,6 +497,8 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
     const speedBtn = playerEl.querySelector('.voice-speed-btn');
 
     let audio = null;
+    let resolvedUrl = null;
+    let isExpired = false;
     let speedIdx = 0;
 
     function setPlayingUi(isPlaying) {
@@ -482,9 +517,21 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
       timeEl.textContent = dur > 0 ? `${formatVoiceSec(cur)} / ${formatVoiceSec(dur)}` : formatVoiceSec(cur);
     }
 
-    function ensureAudio() {
+    async function ensureAudio() {
       if (audio) return audio;
-      audio = new Audio(url);
+      if (!resolvedUrl && !isExpired) {
+        timeEl.textContent = 'Caricamento...';
+        const res = await resolveLocalMediaUrl(att, remoteUrl);
+        if (res.expired || !res.url) {
+          isExpired = true;
+          timeEl.textContent = 'Vocale scaduto';
+          playBtn.disabled = true;
+          return null;
+        }
+        resolvedUrl = res.url;
+      }
+      if (isExpired || !resolvedUrl) return null;
+      audio = new Audio(resolvedUrl);
       audio.preload = 'metadata';
       audio.playbackRate = SPEEDS[speedIdx];
       audio.addEventListener('loadedmetadata', updateProgressUi);
@@ -504,7 +551,8 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
     }
 
     playBtn.addEventListener('click', async () => {
-      const a = ensureAudio();
+      const a = await ensureAudio();
+      if (!a) return;
       if (!a.paused) {
         a.pause();
         setPlayingUi(false);
@@ -529,8 +577,9 @@ export function renderMessages(conv, { onOpenLightbox, scrollToBottom = false })
       if (audio) audio.playbackRate = rate;
     });
 
-    waveEl.addEventListener('click', (e) => {
-      const a = ensureAudio();
+    waveEl.addEventListener('click', async (e) => {
+      const a = await ensureAudio();
+      if (!a) return;
       const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : hintSec;
       if (!dur) return;
       const rect = waveEl.getBoundingClientRect();

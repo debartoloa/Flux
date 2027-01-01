@@ -25,7 +25,47 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.15.1';
+const APP_VERSION = '0.16.0';
+const DEFAULT_MEDIA_TTL_DAYS = 30;
+const PURGE_THROTTLE_MS = 10 * 60 * 1000;
+let lastOpportunisticPurgeAt = 0;
+
+async function purgeExpiredAttachments(env, ttlDays = DEFAULT_MEDIA_TTL_DAYS) {
+  const days = Math.max(0, Number(ttlDays));
+  const now = Date.now();
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
+  const expired = await env.DB.prepare(`
+    SELECT id, stored_name, size_bytes FROM attachments
+    WHERE purged_at IS NULL AND created_at < ?
+    ORDER BY created_at ASC
+    LIMIT 60
+  `).bind(cutoff).all();
+  const rows = expired.results || [];
+  let purgedCount = 0;
+  let freedBytes = 0;
+
+  for (const row of rows) {
+    if (env.ATTACHMENTS && row.stored_name) {
+      await env.ATTACHMENTS.delete(row.stored_name).catch(() => {});
+    }
+    await env.DB.prepare('DELETE FROM attachment_chunks WHERE attachment_id = ?').bind(row.id).run();
+    await env.DB.prepare('UPDATE attachments SET purged_at = ? WHERE id = ?').bind(now, row.id).run();
+    purgedCount++;
+    freedBytes += Number(row.size_bytes || 0);
+  }
+  return { purgedCount, freedBytes, ttlDays: days };
+}
+
+function maybeTriggerBackgroundPurge(env, ctx) {
+  const now = Date.now();
+  if (now - lastOpportunisticPurgeAt < PURGE_THROTTLE_MS) return;
+  lastOpportunisticPurgeAt = now;
+  const ttlDays = Number(env.MEDIA_TTL_DAYS || DEFAULT_MEDIA_TTL_DAYS);
+  const task = purgeExpiredAttachments(env, ttlDays).catch(() => {});
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(task);
+  }
+}
 const MAX_R2_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_D1_UPLOAD_BYTES = 15 * 1024 * 1024;
 const D1_CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64) per D1 row
@@ -136,6 +176,7 @@ export default {
 
       // API Health
       if (method === 'GET' && pathname === '/api/health') {
+        maybeTriggerBackgroundPurge(env, ctx);
         return jsonResponse(200, {
           ok: true,
           version: APP_VERSION,
@@ -143,6 +184,7 @@ export default {
           r2Enabled: Boolean(env.ATTACHMENTS),
           attachmentsStorage: env.ATTACHMENTS ? 'r2' : 'd1',
           maxUploadMb: env.ATTACHMENTS ? 50 : 15,
+          mediaTtlDays: Number(env.MEDIA_TTL_DAYS || DEFAULT_MEDIA_TTL_DAYS),
           pushEnabled: isVapidConfigured(env)
         });
       }
@@ -935,6 +977,11 @@ export default {
           if (row.user_a_id !== user.id && row.user_b_id !== user.id) {
             return jsonResponse(403, { error: 'Forbidden.' });
           }
+          if (row.purged_at) {
+            return jsonResponse(410, {
+              error: 'Media scaduto sul server (disponibile solo sui dispositivi che lo hanno già salvato).'
+            });
+          }
 
           const mode = url.searchParams.get('mode') || 'download';
           const mimeLower = String(row.mime_type || '').toLowerCase().split(';')[0].trim();
@@ -1153,7 +1200,7 @@ export default {
               LIMIT 50
             `).all();
             const msgCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM messages').first();
-            const attStats = await env.DB.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments').first();
+            const attStats = await env.DB.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments WHERE purged_at IS NULL').first();
             const pushCnt = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM push_subscriptions').first();
 
             return jsonResponse(200, {
@@ -1308,6 +1355,14 @@ export default {
             await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
               .bind(user.id, currentTokenHash).run();
             return jsonResponse(200, { ok: true });
+          }
+
+          // POST /api/admin/storage/purge-expired (manual server media TTL purge)
+          if (method === 'POST' && pathname === '/api/admin/storage/purge-expired') {
+            const body = await readJson(request) || {};
+            const days = body.days !== undefined ? Number(body.days) : Number(env.MEDIA_TTL_DAYS || DEFAULT_MEDIA_TTL_DAYS);
+            const result = await purgeExpiredAttachments(env, days);
+            return jsonResponse(200, { ok: true, ...result });
           }
 
           // POST /api/admin/invites/custom (create custom & optionally multi-use invite)

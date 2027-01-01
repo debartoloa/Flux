@@ -35,6 +35,12 @@ import { renderQRToCanvas } from './qr-encoder.js';
 import { buildInviteQrPayload, createQrCameraScanner, decodeQrFromImageFile, extractInviteCode } from './qr-scanner.js';
 import { createVoiceRecorder, formatDuration } from './voice-recorder.js';
 import {
+  clearAllLocalMedia,
+  deleteConversationMedia,
+  getLocalMediaStats,
+  saveLocalMedia
+} from './media-cache.js';
+import {
   clearSession,
   getAppState,
   onStateChange,
@@ -512,6 +518,7 @@ async function handleRealtimeEvent(evt) {
     }
     case 'conversation:cleared': {
       const convId = evt.conversationId;
+      deleteConversationMedia(convId).catch(() => {});
       store.messagesByConv.set(convId, []);
       const conv = getConversationById(convId);
       if (conv) {
@@ -527,6 +534,7 @@ async function handleRealtimeEvent(evt) {
     }
     case 'conversation:deleted': {
       const convId = evt.conversationId;
+      deleteConversationMedia(convId).catch(() => {});
       store.messagesByConv.delete(convId);
       store.conversations = store.conversations.filter((c) => c.id !== convId);
       if (store.activeConversationId === convId) {
@@ -906,6 +914,7 @@ async function sendRecordedVoiceMessage() {
     const uploaded = await uploadAttachment(conv.id, result.file, (pct) => {
       renderUploadProgress(pct, true);
     });
+    saveLocalMedia(uploaded, result.file).catch(() => {});
     renderUploadProgress(100, false);
 
     const clientMsgId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
@@ -983,6 +992,7 @@ async function sendMessage() {
       const uploaded = await uploadAttachment(conv.id, file, (pct) => {
         renderUploadProgress(pct, true);
       });
+      saveLocalMedia(uploaded, file).catch(() => {});
       attachmentId = uploaded.id;
       renderUploadProgress(100, false);
       store.pendingFile = null;
@@ -1993,7 +2003,46 @@ function syncSettingsUi() {
   document.getElementById('pin-status-label').textContent = hasPin ? 'Attivo' : 'Disattivo';
   document.getElementById('setting-pin-clear-btn').hidden = !hasPin;
   refreshPushSettingsUi();
+  refreshLocalMediaStatsUi();
 }
+
+async function refreshLocalMediaStatsUi() {
+  const el = document.getElementById('local-media-cache-stats');
+  if (!el) return;
+  const { count, totalBytes } = await getLocalMediaStats();
+  const mb = (totalBytes / (1024 * 1024)).toFixed(1);
+  el.textContent = count > 0
+    ? `${count} file salvati sul dispositivo (${mb} MB) · Retention server: 30 giorni`
+    : 'Nessun media in cache locale · Retention server: 30 giorni';
+}
+
+document.getElementById('clear-local-media-btn')?.addEventListener('click', async () => {
+  await clearAllLocalMedia();
+  await refreshLocalMediaStatsUi();
+  showToast('Cache media locale svuotata.');
+});
+
+document.getElementById('admin-purge-media-btn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('admin-purge-media-btn');
+  btn.disabled = true;
+  btn.textContent = 'Pulizia...';
+  try {
+    const res = await adminApiRequest('/api/admin/storage/purge-expired', {
+      method: 'POST',
+      body: { days: 30 }
+    });
+    const mb = ((res.freedBytes || 0) / (1024 * 1024)).toFixed(2);
+    showToast(res.purgedCount > 0
+      ? `Rimossi ${res.purgedCount} media scaduti (${mb} MB liberati su D1/R2).`
+      : 'Nessun media più vecchio di 30 giorni da rimuovere.');
+    await loadAdminUsers();
+  } catch (err) {
+    showToast(err.message || 'Errore pulizia media.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Pulisci media >30gg';
+  }
+});
 
 let lastPushError = '';
 
