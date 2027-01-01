@@ -25,7 +25,7 @@ import { isVapidConfigured, sendStealthPushToUser } from './push.js';
 
 export { FluxRealtimeDO } from './realtime-do.js';
 
-const APP_VERSION = '0.16.0';
+const APP_VERSION = '0.17.0';
 const DEFAULT_MEDIA_TTL_DAYS = 30;
 const PURGE_THROTTLE_MS = 10 * 60 * 1000;
 let lastOpportunisticPurgeAt = 0;

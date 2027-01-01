@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2027-01-01
+
+### Added
+- **Local-First Offline Chat & E2EE Text Cache (`public/js/chat-cache.js`):** Conversations and encrypted E2EE message ciphertexts are now persisted per-`userId` in IndexedDB (`flux_chat_cache_v1`, never storing plaintext on disk). Flux now hydrates the chat list and conversation history instantaneously from local storage (0 ms) and remains fully readable offline alongside cached images and voice notes, syncing automatically with the server whenever online and purging cleanly on clear/delete/logout.
+
 ## [0.16.0] - 2027-01-01
 
 ### Added

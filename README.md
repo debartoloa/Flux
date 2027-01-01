@@ -9,7 +9,7 @@
 Zero external runtime dependencies · Zero frontend build step · Liquid Glass UI · Cloudflare Workers + D1 + Durable Objects
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.16.0-3b82f6?style=for-the-badge" alt="Version v0.16.0" />
+  <img src="https://img.shields.io/badge/version-v0.17.0-3b82f6?style=for-the-badge" alt="Version v0.17.0" />
   <img src="https://img.shields.io/badge/PWA-Store--Ready-0ea5e9?style=for-the-badge" alt="PWA Store Ready" />
   <img src="https://img.shields.io/badge/E2EE-ECDH%20P--256%20%2B%20AES--GCM--256-10b981?style=for-the-badge" alt="E2EE" />
   <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1%20%2B%20DO-f59e0b?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Cloudflare Workers" />

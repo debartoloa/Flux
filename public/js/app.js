@@ -41,6 +41,15 @@ import {
   saveLocalMedia
 } from './media-cache.js';
 import {
+  clearUserChatCache,
+  deleteCachedConversation,
+  loadCachedConversations,
+  loadCachedMessages,
+  saveCachedConversations,
+  saveCachedMessages,
+  upsertCachedMessage
+} from './chat-cache.js';
+import {
   clearSession,
   getAppState,
   onStateChange,
@@ -505,6 +514,7 @@ async function handleRealtimeEvent(evt) {
         found.status = evt.status;
         if (evt.deliveredAt) found.deliveredAt = evt.deliveredAt;
         if (evt.readAt) found.readAt = evt.readAt;
+        if (store.user?.id) upsertCachedMessage(store.user.id, found).catch(() => {});
       }
       if (evt.conversationId === store.activeConversationId) {
         rerenderActiveChat(false);
@@ -519,6 +529,7 @@ async function handleRealtimeEvent(evt) {
     case 'conversation:cleared': {
       const convId = evt.conversationId;
       deleteConversationMedia(convId).catch(() => {});
+      if (store.user?.id) deleteCachedConversation(store.user.id, convId, { deleteConvRow: false }).catch(() => {});
       store.messagesByConv.set(convId, []);
       const conv = getConversationById(convId);
       if (conv) {
@@ -535,6 +546,7 @@ async function handleRealtimeEvent(evt) {
     case 'conversation:deleted': {
       const convId = evt.conversationId;
       deleteConversationMedia(convId).catch(() => {});
+      if (store.user?.id) deleteCachedConversation(store.user.id, convId, { deleteConvRow: true }).catch(() => {});
       store.messagesByConv.delete(convId);
       store.conversations = store.conversations.filter((c) => c.id !== convId);
       if (store.activeConversationId === convId) {
@@ -596,6 +608,11 @@ async function upsertMessage(msg) {
   conv.lastMessage = msg;
   conv.updatedAt = msg.createdAt;
   store.conversations.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  if (store.user?.id) {
+    upsertCachedMessage(store.user.id, msg).catch(() => {});
+    saveCachedConversations(store.user.id, store.conversations).catch(() => {});
+  }
 
   rerenderSidebar();
   if (msg.conversationId === store.activeConversationId) {
@@ -727,6 +744,21 @@ async function redecryptAllLoadedMessages() {
   if (store.activeConversationId) rerenderActiveChat(false);
 }
 
+async function hydrateConversationsFromLocalCache() {
+  const userId = store.user?.id;
+  if (!userId) return false;
+  const cached = await loadCachedConversations(userId);
+  if (!cached.length) return false;
+  store.conversations = cached;
+  for (const conv of store.conversations) {
+    if (conv.lastMessage) {
+      await decryptMessageIfNeeded(conv, conv.lastMessage);
+    }
+  }
+  rerenderSidebar();
+  return true;
+}
+
 async function loadConversations() {
   const data = await apiRequest('/api/conversations');
   store.conversations = data.conversations || [];
@@ -736,11 +768,22 @@ async function loadConversations() {
       await decryptMessageIfNeeded(conv, conv.lastMessage);
     }
   }
+  if (store.user?.id) {
+    saveCachedConversations(store.user.id, store.conversations).catch(() => {});
+  }
   rerenderSidebar();
 }
 
 async function bootstrapChatSession() {
   hideChatError();
+
+  // Local-first instant hydration: load identity + cached chats immediately so offline works cleanly
+  if (store.user) {
+    renderMeHeader();
+    await loadLocalIdentity(store.user.id, store.user.keyFingerprint || null).catch(() => null);
+    await hydrateConversationsFromLocalCache();
+  }
+
   try {
     const me = await apiRequest('/api/me');
     saveSession(store.token, me.user);
@@ -776,7 +819,12 @@ async function bootstrapChatSession() {
       transitionTo(APP_STATES.AUTH_GATE, 'token-expired');
       return;
     }
-    showChatError(err.message || 'Errore di caricamento conversazioni.');
+    // Offline fallback: stay in chat with locally cached conversations & E2EE messages
+    if (store.conversations.length > 0) {
+      showToast('Sei offline: stai visualizzando le chat salvate sul dispositivo.');
+    } else {
+      showChatError(err.message || 'Errore di caricamento conversazioni.');
+    }
   }
 }
 
@@ -791,13 +839,29 @@ async function openConversation(conversationId) {
   document.getElementById('chat-empty-state').hidden = true;
   if (adminDashboardView) adminDashboardView.hidden = true;
   document.getElementById('active-chat-container').hidden = false;
-  document.getElementById('messages-loading').hidden = false;
   hideChatError();
 
   conv.unreadCount = 0;
   rerenderSidebar();
   renderActiveHeader(conv);
 
+  // 1. Instant local-first render from IndexedDB cache (0ms, works 100% offline!)
+  let hasCached = false;
+  if (store.user?.id) {
+    const cachedMsgs = await loadCachedMessages(store.user.id, conversationId);
+    if (cachedMsgs.length > 0) {
+      hasCached = true;
+      for (const msg of cachedMsgs) {
+        await decryptMessageIfNeeded(conv, msg);
+      }
+      store.messagesByConv.set(conversationId, cachedMsgs);
+      renderMessages(conv, { onOpenLightbox: openLightbox, scrollToBottom: true });
+    }
+  }
+
+  document.getElementById('messages-loading').hidden = hasCached;
+
+  // 2. Sync latest messages from server in background
   try {
     const data = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=80`);
     const msgs = data.messages || [];
@@ -805,11 +869,16 @@ async function openConversation(conversationId) {
       await decryptMessageIfNeeded(conv, msg);
     }
     store.messagesByConv.set(conversationId, msgs);
+    if (store.user?.id) {
+      saveCachedMessages(store.user.id, conversationId, msgs).catch(() => {});
+    }
     renderMessages(conv, { onOpenLightbox: openLightbox, scrollToBottom: true });
     sendClientViewportState();
     realtime.send({ type: 'message:read', conversationId });
   } catch (err) {
-    showChatError(err.message || 'Impossibile caricare la cronologia messaggi.');
+    if (!hasCached) {
+      showChatError(err.message || 'Impossibile caricare la cronologia messaggi.');
+    }
   } finally {
     document.getElementById('messages-loading').hidden = true;
   }
@@ -2793,9 +2862,11 @@ document.getElementById('logout-btn').addEventListener('click', async () => {
   } catch {
     // proceed with local logout even offline
   }
+  const loggedOutUserId = store.user?.id;
   realtime.disconnect();
   clearActiveIdentity();
   clearSession();
+  if (loggedOutUserId) clearUserChatCache(loggedOutUserId).catch(() => {});
   store.conversations = [];
   store.activeConversationId = null;
   store.messagesByConv.clear();
